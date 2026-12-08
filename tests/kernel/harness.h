@@ -50,6 +50,13 @@ int qvn_harness_read_register(struct qvn_harness *harness, uint16_t reg);
 /** @return What em28xx_write_reg answers: the bytes written, or a negative errno. */
 int qvn_harness_write_register(struct qvn_harness *harness, uint16_t reg, uint8_t value);
 
+/** @return What usb_bulk_msg answers on an endpoint, with the bytes it reports in actual_length. */
+int qvn_harness_bulk_read(struct qvn_harness *harness, uint8_t endpoint, uint8_t *data, int length, int timeout_ms,
+    int *actual_length);
+
+/** @return What usb_string answers for a string descriptor. */
+int qvn_harness_string(struct qvn_harness *harness, int index, char *buffer, size_t size);
+
 /** @return What usb_control_msg answers to a vendor read. */
 int qvn_harness_control_read(struct qvn_harness *harness, uint8_t request, uint16_t index, uint8_t *data,
     uint16_t length, uint32_t timeout_ms);

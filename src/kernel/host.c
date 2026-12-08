@@ -1,16 +1,20 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * What webcamd's daemon and its CUSE file layer gave the shim, for a host that has neither,
- * and the two em28xx services that are not built.
+ * What webcamd's daemon and its CUSE file layer gave the shim, for a host that has neither.
  */
 
 #include <qvnusbdvb/firmware.h>
 #include <qvnusbdvb/kernel.h>
 
 #include <linux/idr.h>
-#include <media/tveeprom.h>
+#include <media/v4l2-subdev.h>
 
-#include "em28xx.h"
+/*
+ * Tuner drivers call one another through v4l2_subdev_call, which prefers a checking wrapper when one is
+ * set. The V4L2 core is not built, so none is and every call goes to the driver. An optimised build drops
+ * the reference; a sanitized one keeps it.
+ */
+const struct v4l2_subdev_ops v4l2_subdev_call_wrappers;
 
 unsigned long PAGE_SIZE;
 unsigned long PAGE_MASK;
@@ -81,20 +85,6 @@ get_current_cdev_handle(void)
 void
 poll_wakeup_internal(void)
 {
-}
-
-int
-em28xx_detect_sensor(struct em28xx *dev)
-{
-	printk(KERN_ERR "qvnusbdvb: camera sensors are not built\n");
-	return (-ENODEV);
-}
-
-void
-tveeprom_hauppauge_analog(struct tveeprom *tvee, unsigned char *eeprom_data)
-{
-	printk(KERN_ERR "qvnusbdvb: the Hauppauge EEPROM reader is not built\n");
-	memset(tvee, 0, sizeof(*tvee));
 }
 
 int

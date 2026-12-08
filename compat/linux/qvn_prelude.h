@@ -5,7 +5,10 @@
 #define QVN_PRELUDE_H
 
 #include <sys/types.h>
+/* Some drivers define a static function of their own named sleep. */
+#define sleep qvn_libc_sleep
 #include <unistd.h>
+#undef sleep
 
 /* Darwin already owns uuid_t. */
 #define uuid_t qvn_linux_uuid_t

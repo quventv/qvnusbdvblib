@@ -1,4 +1,9 @@
-# Hosting the WinTV-soloHD driver on macOS
+# Hosting the Linux DVB USB drivers on macOS
+
+Since 8 December 2026 the program is built with every DVB USB driver of the pinned tree (216 media
+sources besides the DVB core and the register map), selected by `cmake/generate-drivers.py`. What follows was
+established on the WinTV-soloHD, the one device tried on hardware; the others compile, link and claim
+their identifiers, which the tests check for one device of each family.
 
 The Linux 7.3.8 driver of the Hauppauge WinTV-soloHD (`2040:8268`) runs in one macOS program, built
 with AppleClang from unchanged Linux sources and the userspace kernel shim of webcamd. It probes the

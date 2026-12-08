@@ -21,6 +21,7 @@
 #include <string>
 #include <span>
 #include <string_view>
+#include <tuple>
 
 namespace {
 
@@ -71,6 +72,22 @@ private:
 
     std::map<std::uint16_t, Chip*> _chips;
 };
+
+/// One identifier of each family of hosted drivers, so that a family cannot leave the build unnoticed.
+void claims_every_family()
+{
+    constexpr std::array<std::tuple<std::uint16_t, std::uint16_t, std::string_view>, 12> families{{
+        {0x0572, 0xc68a, "dvb_usb_dvbsky"}, {0x0bda, 0x2838, "dvb_usb_rtl28xxu"}, {0x0ccd, 0x0093, "dvb_usb_af9035"},
+        {0x2040, 0x7050, "dvb_usb_dib0700"}, {0x9022, 0xd660, "dw2102"}, {0x09c0, 0x0202, "dvb_usb_gp8psk"},
+        {0x14f7, 0x0500, "dvb_usb_technisat_usb2"}, {0x187f, 0x0010, "smsusb"}, {0x0b48, 0x1008, "ttusb-dec"},
+        {0x2040, 0x7200, "au0828"}, {0x0af7, 0x0101, "b2c2_flexcop_usb"}, {0x2040, 0x8268, "em28xx"},
+    }};
+    for (const auto& [vendor, product, expected] : families) {
+        const char* driver = qvn_usb_driver_for(vendor, product);
+        check(driver != nullptr && std::string_view(driver) == expected,
+            std::format("{} to claim {:04x}:{:04x}, not {}", expected, vendor, product, driver ? driver : "nothing"));
+    }
+}
 
 /// em28xx lists the identifier of the WinTV-soloHD.
 void claims_solohd()
@@ -179,6 +196,7 @@ int main(int argc, char* argv[])
     qvn_kernel_start(nullptr);
     return qvn::testing::run_case(argc, argv, {
         {"claims_solohd", claims_solohd},
+        {"claims_every_family", claims_every_family},
         {"ignores_strangers", ignores_strangers},
         {"empty_bus", empty_bus},
         {"silent_demodulator", silent_demodulator},

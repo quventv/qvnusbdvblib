@@ -580,3 +580,181 @@ usb_fill_control_urb(struct urb *urb, struct usb_device *dev, unsigned int pipe,
 	usb_fill_bulk_urb(urb, dev, pipe, transfer_buffer, buffer_length, complete_fn, context);
 	urb->setup_packet = setup_packet;
 }
+
+/* What a synchronous bulk transfer waits on. */
+struct qvn_bulk_wait {
+	struct completion done;
+	enum qvn_usb_status status;
+	uint32_t actual;
+};
+
+static void
+qvn_bulk_done(void *context, enum qvn_usb_status status, uint32_t actual_length)
+{
+	struct qvn_bulk_wait *wait = context;
+
+	wait->status = status;
+	wait->actual = actual_length;
+	complete(&wait->done);
+}
+
+int
+usb_bulk_msg(struct usb_device *dev, unsigned int pipe, void *data, int len, int *actual_length, int timeout)
+{
+	struct qvn_usb_request request = {};
+	struct qvn_usb_transfer *transfer;
+	struct qvn_bulk_wait wait = {};
+	enum qvn_usb_status status;
+	uint32_t held;
+
+	if (actual_length != NULL)
+		*actual_length = 0;
+	if (qvn_transport_of(dev) == NULL)
+		return (-ENODEV);
+	if (len < 0 || timeout < 0)
+		return (-EINVAL);
+	if (usb_pipetype(pipe) != PIPE_BULK) {
+		printk(KERN_ERR "qvnusbdvb: only bulk endpoints are carried by usb_bulk_msg\n");
+		return (-ENOSYS);
+	}
+	transfer = qvn_usb_transfer_create();
+	if (transfer == NULL)
+		return (-ENOMEM);
+	request.type = QVN_USB_BULK;
+	request.endpoint = usb_pipeendpoint(pipe) | (pipe & USB_DIR_IN);
+	request.buffer = data;
+	request.length = len;
+	init_completion(&wait.done);
+
+	held = qvn_release_lock();
+	status = qvn_usb_submit(qvn_transport_of(dev), transfer, &request, timeout, qvn_bulk_done, &wait);
+	if (status == QVN_USB_OK) {
+		wait_for_completion(&wait.done);
+		status = wait.status;
+	}
+	qvn_retake_lock(held);
+
+	qvn_usb_transfer_destroy(transfer);
+	if (actual_length != NULL)
+		*actual_length = wait.actual;
+	return (qvn_errno_of_call(status));
+}
+
+struct usb_host_interface *
+usb_altnum_to_altsetting(const struct usb_interface *intf, uint8_t alt_index)
+{
+	int i;
+
+	for (i = 0; i < intf->num_altsetting; i++) {
+		if (intf->altsetting[i].desc.bAlternateSetting == alt_index)
+			return (&intf->altsetting[i]);
+	}
+	return (NULL);
+}
+
+struct usb_interface *
+usb_ifnum_to_if(struct usb_device *dev, uint8_t iface_no)
+{
+	int i;
+
+	for (i = 0; i < dev->actconfig->desc.bNumInterfaces; i++) {
+		struct usb_interface *intf = dev->actconfig->interface[i];
+
+		if (intf->altsetting[0].desc.bInterfaceNumber == iface_no)
+			return (intf);
+	}
+	return (NULL);
+}
+
+int
+usb_endpoint_maxp(const struct usb_endpoint_descriptor *epd)
+{
+	return (le16_to_cpu(epd->wMaxPacketSize) & 0x7FF);
+}
+
+int
+usb_endpoint_xfer_int(const struct usb_endpoint_descriptor *epd)
+{
+	return ((epd->bmAttributes & USB_ENDPOINT_XFERTYPE_MASK) == USB_ENDPOINT_XFER_INT);
+}
+
+struct usb_host_endpoint *
+usb_pipe_endpoint(struct usb_device *dev, unsigned int pipe)
+{
+	const uint8_t address = usb_pipeendpoint(pipe) | (pipe & USB_DIR_IN);
+	int i;
+	int e;
+
+	for (i = 0; i < dev->actconfig->desc.bNumInterfaces; i++) {
+		struct usb_host_interface *setting = dev->actconfig->interface[i]->cur_altsetting;
+
+		for (e = 0; e < setting->desc.bNumEndpoints; e++) {
+			if (setting->endpoint[e].desc.bEndpointAddress == address)
+				return (&setting->endpoint[e]);
+		}
+	}
+	return (NULL);
+}
+
+int
+usb_make_path(struct usb_device *dev, char *buf, size_t size)
+{
+	const int length = snprintf(buf, size, "usb-qvn-%d", dev->devnum);
+
+	return (length < (int)size ? length : -1);
+}
+
+int
+usb_reset_configuration(struct usb_device *dev)
+{
+	int i;
+
+	for (i = 0; i < dev->actconfig->desc.bNumInterfaces; i++) {
+		struct usb_interface *intf = dev->actconfig->interface[i];
+		const int error = usb_set_interface(dev, intf->altsetting[0].desc.bInterfaceNumber, 0);
+
+		if (error != 0)
+			return (error);
+	}
+	return (0);
+}
+
+/* The descriptor is UTF-16; anything outside ASCII reads as a question mark, as in Linux. */
+int
+usb_string(struct usb_device *dev, int index, char *buf, size_t size)
+{
+	uint8_t descriptor[255];
+	int length;
+	size_t out = 0;
+	int i;
+
+	if (buf == NULL || size == 0 || index <= 0 || index > 255)
+		return (-EINVAL);
+	buf[0] = 0;
+	length = usb_control_msg(dev, usb_rcvctrlpipe(dev, 0), USB_REQ_GET_DESCRIPTOR, USB_DIR_IN,
+	    (USB_DT_STRING << 8) | index, 0x0409, descriptor, sizeof(descriptor), 1000);
+	if (length < 0)
+		return (length);
+	if (length < 2 || descriptor[1] != USB_DT_STRING)
+		return (-EINVAL);
+	if (descriptor[0] < length)
+		length = descriptor[0];
+	for (i = 2; i + 1 < length && out + 1 < size; i += 2)
+		buf[out++] = descriptor[i + 1] != 0 || descriptor[i] > 0x7F ? '?' : (char)descriptor[i];
+	buf[out] = 0;
+	return ((int)out);
+}
+
+void *
+usb_buffer_alloc(struct usb_device *dev, uint32_t size, uint16_t mem_flags, dma_addr_t *dma_addr)
+{
+	if (dma_addr != NULL)
+		*dma_addr = 0;
+	return (kzalloc(size, mem_flags));
+}
+
+void
+usb_buffer_free(struct usb_device *dev, uint32_t size, void *addr, dma_addr_t dma_addr)
+{
+	kfree(addr);
+}

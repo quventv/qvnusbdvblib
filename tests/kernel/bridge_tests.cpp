@@ -63,6 +63,64 @@ bool is(int error, std::string_view name)
     return qvn_harness_errno(error) == name;
 }
 
+/// A synchronous bulk read returns what arrived, gives up on silence and reports a device that left.
+void synchronous_bulk()
+{
+    Rig rig;
+    std::array<std::uint8_t, 188> data{};
+    int actual = -1;
+    check(qvn_harness_write_register(rig.harness, 0x5F, 0x01) >= 0, "the stream to be enabled");
+    check(qvn_harness_bulk_read(rig.harness, stream_endpoint, data.data(), 188, 1000, &actual) == 0, "data to arrive");
+    check(actual == 188 && data[0] == 0x47, "a whole packet");
+    check(qvn_harness_write_register(rig.harness, 0x5F, 0x00) >= 0, "the stream to be disabled");
+    const auto started = std::chrono::steady_clock::now();
+    check(is(qvn_harness_bulk_read(rig.harness, stream_endpoint, data.data(), 188, 60, &actual), "ETIMEDOUT"), "silence to time out");
+    check(actual == 0 && std::chrono::steady_clock::now() - started >= 60ms, "after the limit, with nothing");
+    std::jthread leaving([&rig] {
+        std::this_thread::sleep_for(50ms);
+        rig.transport->unplug();
+    });
+    check(is(qvn_harness_bulk_read(rig.harness, stream_endpoint, data.data(), 188, 5000, &actual), "ENODEV"), "removal to end the wait");
+}
+
+/// A device that answers a string request with whatever it is told to.
+class StringDevice final : public qvn::testing::Peripheral {
+public:
+    std::vector<std::uint8_t> descriptor;
+
+    std::optional<Answer> answer(const qvn_usb_request& request) override
+    {
+        const auto length = std::min<std::size_t>(descriptor.size(), request.length);
+        std::copy_n(descriptor.begin(), length, request.buffer + 0);
+        return Answer{QVN_USB_OK, static_cast<std::uint32_t>(length)};
+    }
+};
+
+/// String descriptors come from the device, so every length and type is distrusted.
+void hostile_string_descriptors()
+{
+    StringDevice device;
+    const auto transport = std::make_unique<SimulatedTransport>(quiet, device);
+    qvn_harness* harness = qvn_harness_open(qvn::handle_of(*transport), 1);
+    std::array<char, 8> text{};
+    const auto read = [&](std::vector<std::uint8_t> bytes, std::size_t size = 8) {
+        device.descriptor = std::move(bytes);
+        text.fill('#');
+        return qvn_harness_string(harness, 1, text.data(), size);
+    };
+
+    check(read({6, 3, 'A', 0, 'B', 0}) == 2 && std::string_view(text.data()) == "AB", "two characters");
+    check(read({6, 3, 0xE9, 0, 'B', 1}) == 2 && std::string_view(text.data()) == "??", "anything outside ASCII masked");
+    check(read({4, 3, 'A', 0, 'B', 0}) == 1 && std::string_view(text.data()) == "A", "the declared length to bound it");
+    check(read({200, 3, 'A', 0}) == 1, "what arrived to bound a longer declaration");
+    check(read({6, 3, 'A', 0, 'B', 0}, 2) == 1 && std::string_view(text.data()) == "A", "the buffer to bound it");
+    check(read({5, 3, 'A', 0, 'B'}) == 1, "half a character to be dropped");
+    check(is(read({6, 2, 'A', 0}), "EINVAL") && text[0] == 0, "another descriptor type to be refused");
+    check(is(read({3}), "EINVAL"), "a one byte answer to be refused");
+    check(is(qvn_harness_string(harness, 0, text.data(), 8), "EINVAL"), "index zero to be refused");
+    qvn_harness_close(harness);
+}
+
 void registers()
 {
     Rig rig;
@@ -314,5 +372,7 @@ int main(int argc, char* argv[])
         {"truncated_firmware", truncated_firmware},
         {"firmware_that_is_a_folder", firmware_that_is_a_folder},
         {"hostile_chip_answers", hostile_chip_answers},
+        {"synchronous_bulk", synchronous_bulk},
+        {"hostile_string_descriptors", hostile_string_descriptors},
     });
 }

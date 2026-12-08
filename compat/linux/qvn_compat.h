@@ -40,6 +40,8 @@
 #define NUMA_NO_NODE (-1)
 
 /* Typed allocation helpers. */
+#define kmalloc_obj(p, ...) ((__typeof__(p) *)kmalloc(sizeof(__typeof__(p)), GFP_KERNEL))
+#define kmalloc_objs(p, n, ...) ((__typeof__(p) *)kmalloc_array((n), sizeof(__typeof__(p)), GFP_KERNEL))
 #define kzalloc_obj(p, ...) ((__typeof__(p) *)kzalloc(sizeof(__typeof__(p)), GFP_KERNEL))
 #define kzalloc_objs(p, n, ...) ((__typeof__(p) *)kcalloc((n), sizeof(__typeof__(p)), GFP_KERNEL))
 
@@ -69,7 +71,48 @@ struct media_device {
 #define timer_delete(timer) del_timer(timer)
 #define timer_delete_sync(timer) del_timer_sync(timer)
 
+/* <linux/regmap.h> names it; no hosted driver raises interrupts. */
+typedef unsigned long irq_hw_number_t;
+
 /* Small helpers newer than the shim. */
+#define ida_alloc_max(ida, max, gfp) ida_simple_get((ida), 0, (max) + 1, (gfp))
+#define raw_atomic_read(v) atomic_read(v)
+#define atomic_try_cmpxchg(v, old, new) try_cmpxchg(&(v)->counter, (old), (new))
+#define ida_free(ida, id) ida_simple_remove((ida), (id))
+#define system_bh_wq NULL
+#ifndef BITS_TO_BYTES
+#define BITS_TO_BYTES(bits) (((bits) + 7) / 8)
+#endif
+#define in_range(value, start, length) ((unsigned long)((value) - (start)) < (unsigned long)(length))
+#define kmemdup_array(source, count, size, gfp) kmemdup((source), array_size((count), (size)), (gfp))
+#define devres_release(device, release, match, data) (0)
+#define fwnode_property_read_bool(node, name) (false)
+#define trace_regmap_bulk_read(...) ((void)0)
+#define trace_regmap_bulk_write(...) ((void)0)
+static inline unsigned int get_unaligned_be24(const void *p)
+{
+	const unsigned char *b = p;
+	return ((unsigned int)b[0] << 16) | ((unsigned int)b[1] << 8) | b[2];
+}
+static inline void put_unaligned_be24(unsigned int value, void *p)
+{
+	unsigned char *b = p;
+	b[0] = (value >> 16) & 0xFF;
+	b[1] = (value >> 8) & 0xFF;
+	b[2] = value & 0xFF;
+}
+#ifndef pr_fmt
+#define pr_fmt(fmt) fmt
+#endif
+#define from_work(var, work, field) container_of(work, __typeof__(*var), field)
+#define timer_shutdown_sync(timer) del_timer_sync(timer)
+#ifndef cpu_relax
+#define cpu_relax() sched_yield()
+#endif
+#ifndef likely_notrace
+#define likely_notrace(x) __builtin_expect(!!(x), 1)
+#define unlikely_notrace(x) __builtin_expect(!!(x), 0)
+#endif
 #define is_signed_type(type) (((type)(-1)) < (type)1)
 #define assign_bit(bit, address, value) ((value) ? set_bit((bit), (address)) : clear_bit((bit), (address)))
 #define lockdep_assert_not_held(lock) ((void)(lock))

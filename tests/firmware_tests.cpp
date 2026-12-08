@@ -54,11 +54,14 @@ void reads_a_file()
     check(content && *content == std::vector<std::uint8_t>{0x10, 0x00, 0x7F}, "the bytes of the file, zero included");
 }
 
-void refuses_names_with_folders()
+void refuses_names_that_leave_the_folder()
 {
     const Folder folder;
     const FirmwareDirectory directory(quiet, folder.firmware());
-    for (const std::string_view name : {"../outside.fw", "inner/nested.fw", "/etc/hosts", "..", ".", ""}) {
+    // Some drivers ask for a file of one folder, as ttusb-budget does.
+    check(directory.read("inner/nested.fw").has_value(), "a file of one folder to be read");
+    for (const std::string_view name : {"../outside.fw", "inner/../../outside.fw", "inner/../chip.fw", "/etc/hosts",
+             "inner/deeper/nested.fw", "inner/", "/inner", "inner//nested.fw", "..", ".", ""}) {
         const auto content = directory.read(name);
         check(!content && content.error() == FirmwareError::unusable, std::string("'") + std::string(name) + "' to be refused");
     }
@@ -108,7 +111,7 @@ int main(int argc, char* argv[])
 {
     return qvn::testing::run_case(argc, argv, {
         {"reads_a_file", reads_a_file},
-        {"refuses_names_with_folders", refuses_names_with_folders},
+        {"refuses_names_that_leave_the_folder", refuses_names_that_leave_the_folder},
         {"refuses_unusable_files", refuses_unusable_files},
         {"absent_files_and_folders", absent_files_and_folders},
         {"the_loader_follows_the_log_level", the_loader_follows_the_log_level},

@@ -10,6 +10,22 @@
 #include <system_error>
 #include <utility>
 
+namespace {
+
+bool plain(std::string_view part)
+{
+    return !part.empty() && part != "." && part != ".." && part.find('/') == std::string_view::npos;
+}
+
+/// @return Whether a name stays inside the firmware folder: a file there, or a file of one folder in it.
+bool names_a_file_inside(std::string_view name)
+{
+    const auto slash = name.find('/');
+    return slash == std::string_view::npos ? plain(name) : plain(name.substr(0, slash)) && plain(name.substr(slash + 1));
+}
+
+}  // namespace
+
 namespace qvn {
 
 FirmwareDirectory::FirmwareDirectory(const Log& log, std::optional<std::filesystem::path> path) :
@@ -20,7 +36,7 @@ FirmwareDirectory::FirmwareDirectory(const Log& log, std::optional<std::filesyst
 
 std::expected<std::vector<std::uint8_t>, FirmwareError> FirmwareDirectory::read(std::string_view name) const
 {
-    if (name.empty() || name == "." || name == ".." || name.find('/') != std::string_view::npos) {
+    if (!names_a_file_inside(name)) {
         _log->write(LogLevel::error, "'{}' is not a firmware file name", name);
         return std::unexpected(FirmwareError::unusable);
     }

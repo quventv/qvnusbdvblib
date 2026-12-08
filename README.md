@@ -15,11 +15,11 @@
 qvnusbdvb runs the Linux drivers of USB TV tuners as an ordinary program over libusb, for computers whose system has no driver for them. macOS comes first. The repository is `qvnusbdvblib` and the program it builds is `qvnusbdvb`. The transport stream reaches [qvntuner](https://github.com/quventv/qvntunerlib) through a local socket.
 
 > [!IMPORTANT]
-> Early work. The driver of one stick, the Hauppauge WinTV-soloHD (`2040:8268`), probes, tunes and delivers a DVB-T stream on Apple silicon ([measurements](docs/macos-feasibility.md#on-the-hardware)). DVB-T2 reception and removal during capture have not been tried.
+> Early work. The program hosts the DVB USB drivers of Linux 7.3.8, but only one stick has been tried on hardware: the Hauppauge WinTV-soloHD (`2040:8268`), which probes, tunes and delivers a DVB-T stream on Apple silicon ([measurements](docs/macos-feasibility.md#on-the-hardware)). DVB-T2 reception and removal during capture have not been tried.
 
 ## Building
 
-CMake 3.31 or later, Ninja, pkg-config and libusb 1.0.30 or later are required. On macOS, `brew install cmake ninja pkgconf libusb` provides them.
+CMake 3.31 or later, Ninja, pkg-config, Python 3 and libusb 1.0.30 or later are required. On macOS, `brew install cmake ninja pkgconf libusb` provides them.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -40,6 +40,10 @@ build/qvnusbdvb serve --socket /tmp/qvnusbdvb.sock --firmware <folder>
 beside its licence and corresponding source, for a package that distributes it.
 
 The repository contains no tuner firmware.
+
+## Hosted drivers
+
+`cmake/generate-drivers.py` reads the Kconfig files and Makefiles of the pinned Linux tree at configuration time and selects every DVB USB driver with the demodulators and tuners it uses: the `dvb-usb` and `dvb-usb-v2` families, `em28xx`, `au0828`, `as102`, `b2c2`, `siano` and the `ttusb` devices. `cx231xx` is left out, as are remote controls, analog video, audio capture and software defined radio. `qvnusbdvb probe` lists the attached devices a driver claims; one tuner is served per run.
 
 ## Documentation
 

@@ -84,7 +84,7 @@ if(BUILD_TESTING)
         endpoint_stall removal_and_return destruction_with_transfers_under_way released_inside_its_completion
         isochronous_packets many_threads libusb_refuses_an_absent_device)
     qvn_cases(firmware qvnusbdvb_firmware_tests
-        reads_a_file refuses_names_with_folders refuses_unusable_files absent_files_and_folders
+        reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
         the_loader_follows_the_log_level)
     qvn_cases(server qvnusbdvb_server_tests
         openings refused_requests refused_tunes oversized_message tune_lock_and_stream no_signal_then_lock_then_loss
@@ -105,7 +105,7 @@ endif()
 include(cmake/PinnedSources.cmake)
 # Linux v7.3.8; the folder name is the one webcamd's global header includes.
 qvn_pinned_source(media_tree https://github.com/gregkh/linux 5c986616994475d0e5f56f22dfddd2fadcd2c07b
-    SPARSE drivers/media include)
+    SPARSE drivers/media drivers/base/regmap include lib/math)
 qvn_pinned_source(webcamd https://github.com/hselasky/webcamd 5e085e420fe9599a8e77e549cd116a50c753f77b
     PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/webcamd-linux-7.3-darwin.patch")
 
@@ -113,18 +113,31 @@ set(upstream "${CMAKE_BINARY_DIR}/upstream")
 set(media "${upstream}/media_tree/drivers/media")
 set(webcamd "${upstream}/webcamd")
 
-set(driver_sources
-    ${media}/tuners/si2157.c
-    ${media}/dvb-frontends/si2168.c
-    ${media}/usb/em28xx/em28xx-cards.c
-    ${media}/usb/em28xx/em28xx-core.c
-    ${media}/usb/em28xx/em28xx-dvb.c
-    ${media}/usb/em28xx/em28xx-i2c.c
-    ${media}/dvb-core/dmxdev.c
-    ${media}/dvb-core/dvb_demux.c
-    ${media}/dvb-core/dvb_frontend.c
-    ${media}/dvb-core/dvb_ringbuffer.c
-    ${media}/dvb-core/dvbdev.c)
+# Which Linux sources make up the DVB USB drivers is read from Linux's own Kconfig and Makefiles.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(generated "${CMAKE_BINARY_DIR}/generated")
+execute_process(COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate-drivers.py" "${media}" "${generated}"
+    COMMAND_ERROR_IS_FATAL ANY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS cmake/generate-drivers.py)
+include(${generated}/Drivers.cmake)
+set(driver_sources)
+foreach(source ${driver_media_sources})
+    list(APPEND driver_sources ${media}/${source})
+endforeach()
+foreach(core dmxdev dvb_ca_en50221 dvb_demux dvb_frontend dvb_ringbuffer dvbdev)
+    list(APPEND driver_sources ${media}/dvb-core/${core}.c)
+endforeach()
+set(linux "${upstream}/media_tree")
+list(APPEND driver_sources ${linux}/lib/math/int_log.c ${linux}/lib/rbtree.c)
+foreach(part regmap regmap-i2c regcache)
+    list(APPEND driver_sources ${linux}/drivers/base/regmap/${part}.c)
+endforeach()
+set(driver_folders)
+foreach(folder tuners dvb-frontends common common/b2c2 common/siano usb/dvb-usb usb/dvb-usb-v2 usb/em28xx
+        usb/au0828 usb/as102 usb/b2c2 usb/siano usb/ttusb-budget usb/ttusb-dec dvb-frontends/cxd2880
+        dvb-frontends/drx39xyj)
+    list(APPEND driver_folders ${media}/${folder})
+endforeach()
 
 set(shim_sources)
 foreach(part defs file func i2c i2c_mux idr mod_param radix section struct task thread timer xarray)
@@ -136,8 +149,8 @@ set_source_files_properties(${shim_sources} PROPERTIES COMPILE_DEFINITIONS QVN_S
 # How a file of the kernel side is compiled.
 add_library(qvnkernelside INTERFACE)
 target_include_directories(qvnkernelside INTERFACE
-    include compat compat/darwin ${upstream} ${webcamd} ${webcamd}/dummy ${webcamd}/headers ${webcamd}/kernel
-    ${media}/tuners ${media}/dvb-frontends ${media}/common ${media}/usb/em28xx src/kernel
+    ${generated} include compat compat/darwin ${upstream} ${webcamd} ${webcamd}/dummy ${webcamd}/headers ${webcamd}/kernel
+    ${driver_folders} src/kernel
     ${upstream}/media_tree/include/media ${upstream}/media_tree/include ${upstream}/media_tree/include/uapi)
 target_compile_definitions(qvnkernelside INTERFACE _GNU_SOURCE LINUX __KERNEL__)
 # Linux is written for a compiler that assumes neither strict aliasing nor undefined signed overflow.
@@ -155,7 +168,9 @@ if(QVN_DRIVER_DEBUG)
 endif()
 
 add_library(qvnkernel OBJECT ${driver_sources} ${shim_sources}
-    src/kernel/binding.c src/kernel/dvb.c src/kernel/firmware.c src/kernel/host.c src/kernel/usb_core.c)
+    src/kernel/binding.c src/kernel/dvb.c src/kernel/firmware.c src/kernel/host.c src/kernel/regmap_caches.c
+    src/kernel/remote.c src/kernel/usb_core.c)
+set_property(SOURCE src/kernel/regmap_caches.c APPEND PROPERTY INCLUDE_DIRECTORIES ${linux}/drivers/base/regmap)
 target_link_libraries(qvnkernel PRIVATE qvnkernelside)
 target_include_directories(qvnkernel INTERFACE include)
 add_library(qvnharness OBJECT tests/kernel/harness.c tests/kernel/solohd_chips.c)
@@ -176,13 +191,13 @@ foreach(target qvnusbdvb qvnusbdvb_tests qvnusbdvb_bridge_tests qvnusbdvb_device
 endforeach()
 
 if(BUILD_TESTING)
-    qvn_cases(probe qvnusbdvb_tests claims_solohd ignores_strangers empty_bus silent_demodulator failing_demodulator
+    qvn_cases(probe qvnusbdvb_tests claims_solohd claims_every_family ignores_strangers empty_bus silent_demodulator failing_demodulator
         unknown_demodulator demodulator_alone both_chips a_refusal_is_explained)
     qvn_cases(bridge qvnusbdvb_bridge_tests registers control_faults bulk_stream isochronous_stream silent_stream_stops
         stalled_stream_recovers control_read_under_a_lock_while_streaming removed_while_streaming
         chips_behind_a_removed_device sound_firmware damaged_firmware
         missing_firmware no_firmware_folder truncated_firmware firmware_that_is_a_folder
-        hostile_chip_answers)
+        hostile_chip_answers synchronous_bulk hostile_string_descriptors)
     qvn_cases(device qvnusbdvb_device_tests binds_from_descriptors refused_devices tunes_locks_and_streams selects_a_pipe
         no_signal
         demodulator_without_firmware removed_while_streaming removed_while_idle_and_released_while_streaming

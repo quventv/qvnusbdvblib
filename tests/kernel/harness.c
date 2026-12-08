@@ -81,6 +81,21 @@ qvn_harness_write_register(struct qvn_harness *harness, uint16_t reg, uint8_t va
 }
 
 int
+qvn_harness_bulk_read(struct qvn_harness *harness, uint8_t endpoint, uint8_t *data, int length, int timeout_ms,
+    int *actual_length)
+{
+	struct usb_device *udev = interface_to_usbdev(harness->dev.intf);
+
+	return (usb_bulk_msg(udev, usb_rcvbulkpipe(udev, endpoint & 0x0F), data, length, actual_length, timeout_ms));
+}
+
+int
+qvn_harness_string(struct qvn_harness *harness, int index, char *buffer, size_t size)
+{
+	return (usb_string(interface_to_usbdev(harness->dev.intf), index, buffer, size));
+}
+
+int
 qvn_harness_control_read(struct qvn_harness *harness, uint8_t request, uint16_t index, uint8_t *data,
     uint16_t length, uint32_t timeout_ms)
 {

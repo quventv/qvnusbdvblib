@@ -39,3 +39,46 @@ release_firmware(const struct firmware *fw)
 	free((void *)fw->data);
 	kfree(fw);
 }
+
+/* A request answered later, off the caller's stack. */
+struct qvn_firmware_request {
+	struct work_struct work;
+	struct device *device;
+	void *context;
+	firmware_cb_t *cont;
+	char name[128];
+};
+
+static void
+qvn_firmware_answer(struct work_struct *work)
+{
+	struct qvn_firmware_request *request = container_of(work, struct qvn_firmware_request, work);
+	const struct firmware *fw = NULL;
+
+	/* A request that fails is answered with no firmware, as Linux does. */
+	if (request_firmware(&fw, request->name, request->device) != 0)
+		fw = NULL;
+	request->cont(fw, request->context);
+	kfree(request);
+}
+
+/* The callback runs from a work queue, because a probe may still hold what the callback takes. */
+int
+request_firmware_nowait(struct module *module, bool uevent, const char *name, struct device *device, gfp_t gfp,
+    void *context, firmware_cb_t *cont)
+{
+	struct qvn_firmware_request *request;
+
+	if (name == NULL || cont == NULL || strlen(name) >= sizeof(request->name))
+		return (-EINVAL);
+	request = kzalloc(sizeof(*request), gfp);
+	if (request == NULL)
+		return (-ENOMEM);
+	strlcpy(request->name, name, sizeof(request->name));
+	request->device = device;
+	request->context = context;
+	request->cont = cont;
+	INIT_WORK(&request->work, qvn_firmware_answer);
+	schedule_work(&request->work);
+	return (0);
+}

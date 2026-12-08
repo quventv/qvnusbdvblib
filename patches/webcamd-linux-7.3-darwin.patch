@@ -20,6 +20,20 @@ index 833afb7..ee7375b 100644
  
  	/* driver model interfaces that don't relate to enumeration  */
  	void (*shutdown)(struct i2c_client *);
+diff --git a/kernel/linux_defs.h b/kernel/linux_defs.h
+index 564ccc1..9ed60f2 100644
+--- a/kernel/linux_defs.h
++++ b/kernel/linux_defs.h
+@@ -440,7 +440,9 @@ do { volatile typeof(x) __val = (val); (x) = __val; } while (0)
+ #define	KERN_ERR ""
+ #define	KERN_DEBUG ""
+ #define	KERN_CONT ""
++#ifndef KBUILD_MODNAME
+ #define	KBUILD_MODNAME ""
++#endif
+ #define	KERN_NOTICE ""
+ #define	BUG(...) __nop
+ #define	__WARN() __nop
 diff --git a/kernel/linux_i2c.c b/kernel/linux_i2c.c
 index ac131ea..f370adb 100644
 --- a/kernel/linux_i2c.c
@@ -131,7 +145,7 @@ index cb52a94..2f722e4 100644
  		priv->adap.nr = force_nr;
  		ret = i2c_add_numbered_adapter(&priv->adap);
 diff --git a/kernel/linux_struct.h b/kernel/linux_struct.h
-index 5f0bb64..a8d5485 100644
+index 5f0bb64..cf2f41f 100644
 --- a/kernel/linux_struct.h
 +++ b/kernel/linux_struct.h
 @@ -247,10 +247,10 @@ struct class {
@@ -146,6 +160,15 @@ index 5f0bb64..a8d5485 100644
 +	char   *(*devnode) (const struct device *, mode_t *);
  
  	struct kref refcount;
+ };
+@@ -333,7 +333,7 @@ struct platform_device {
+ 
+ struct platform_driver {
+ 	int (*probe)(struct platform_device *);
+-	int (*remove)(struct platform_device *);
++	void (*remove)(struct platform_device *);
+ 	struct device_driver driver;
+ 	const struct platform_device_id *id_table;
  };
 diff --git a/kernel/linux_task.c b/kernel/linux_task.c
 index 8e1995d..31011c1 100644

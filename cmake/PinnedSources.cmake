@@ -12,12 +12,12 @@ function(qvn_git directory)
 endfunction()
 
 # qvn_pinned_source(<name> <url> <commit> [PATCH <file>] [SPARSE <folder>...])
-# The checkout is kept until the commit or the patch changes.
+# The checkout is kept until the commit, the patch or the sparse folders change.
 function(qvn_pinned_source name url commit)
     cmake_parse_arguments(PARSE_ARGV 3 arg "" "PATCH" "SPARSE")
     set(directory "${CMAKE_BINARY_DIR}/upstream/${name}")
     set(stamp "${directory}.stamp")
-    set(key "${commit}")
+    set(key "${commit}-${arg_SPARSE}")
     if(arg_PATCH)
         file(SHA256 "${arg_PATCH}" patch_hash)
         string(APPEND key "-${patch_hash}")
