@@ -14,10 +14,10 @@ struct qvn_device {
 };
 
 struct qvn_device *
-qvn_device_bind(struct qvn_usb_transport *transport, const struct qvn_usb_description *description)
+qvn_device_bind(struct qvn_usb_transport *transport, const struct qvn_usb_description *description, int candidate)
 {
 	const struct usb_device_id *id = NULL;
-	const struct usb_driver *driver = qvn_usb_match(description->vendor, description->product, &id);
+	const struct usb_driver *driver = qvn_usb_match(description->vendor, description->product, candidate, &id);
 	struct usb_interface *intf;
 	struct qvn_device *device;
 	int i;

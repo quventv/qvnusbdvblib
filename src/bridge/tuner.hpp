@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace qvn::bridge {
 
@@ -64,6 +65,12 @@ public:
 
     /// @return The name of the tuner as its driver gives it.
     [[nodiscard]] virtual std::string name() const = 0;
+
+    /// @return The delivery systems the tuner receives.
+    [[nodiscard]] virtual std::vector<Delivery> deliveries() const = 0;
+
+    /// @return False once the device is gone, noticed with no call on the tuner.
+    [[nodiscard]] virtual bool present() = 0;
 
     /// Tunes and starts passing the whole multiplex to read().
     /// @param request What to tune, already validated.

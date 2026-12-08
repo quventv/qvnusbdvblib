@@ -62,8 +62,12 @@ target_link_libraries(qvnusbdvb_firmware_tests PRIVATE qvnsimulation)
 add_executable(qvnusbdvb_server_tests tests/server_tests.cpp)
 target_link_libraries(qvnusbdvb_server_tests PRIVATE qvnsimulation nlohmann_json::nlohmann_json)
 
+add_executable(qvnusbdvb_bring_up_tests tests/bring_up_tests.cpp)
+target_link_libraries(qvnusbdvb_bring_up_tests PRIVATE qvnsimulation)
+
 set(own_warnings -Wall -Wextra -Wpedantic -Werror)
-foreach(target qvnhost qvnsimulation qvnusbdvb_transport_tests qvnusbdvb_firmware_tests qvnusbdvb_server_tests)
+foreach(target qvnhost qvnsimulation qvnusbdvb_transport_tests qvnusbdvb_firmware_tests qvnusbdvb_server_tests
+        qvnusbdvb_bring_up_tests)
     target_compile_options(${target} PRIVATE ${own_warnings})
 endforeach()
 
@@ -83,12 +87,17 @@ if(BUILD_TESTING)
         blocking_calls_refused_in_completion kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer
         endpoint_stall removal_and_return destruction_with_transfers_under_way released_inside_its_completion
         isochronous_packets many_threads libusb_refuses_an_absent_device)
+    qvn_cases(bring_up qvnusbdvb_bring_up_tests
+        a_device_that_starts_is_not_waited_for a_device_that_comes_back_is_started
+        a_second_tuner_already_attached_is_not_taken_for_a_comeback a_device_that_comes_back_unusable_ends_the_wait)
     qvn_cases(firmware qvnusbdvb_firmware_tests
         reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
         the_loader_follows_the_log_level)
     qvn_cases(server qvnusbdvb_server_tests
         openings refused_requests refused_tunes oversized_message tune_lock_and_stream no_signal_then_lock_then_loss
         tuner_that_does_not_start removal reading_that_fails measures_while_tuned ends_with_its_device
+        removed_while_nothing_is_tuned only_what_the_tuner_receives
+        a_supervised_server_ends_with_an_idle_device
         passing_and_lasting_status_faults slow_stream_client
         stream_close_reasons client_that_leaves silent_connections socket_files a_run_that_cannot_wait)
 endif()
@@ -191,7 +200,7 @@ foreach(target qvnusbdvb qvnusbdvb_tests qvnusbdvb_bridge_tests qvnusbdvb_device
 endforeach()
 
 if(BUILD_TESTING)
-    qvn_cases(probe qvnusbdvb_tests claims_solohd claims_every_family ignores_strangers empty_bus silent_demodulator failing_demodulator
+    qvn_cases(probe qvnusbdvb_tests claims_solohd claims_every_family two_drivers_claim_one_identifier ignores_strangers empty_bus silent_demodulator failing_demodulator
         unknown_demodulator demodulator_alone both_chips a_refusal_is_explained)
     qvn_cases(bridge qvnusbdvb_bridge_tests registers control_faults bulk_stream isochronous_stream silent_stream_stops
         stalled_stream_recovers control_read_under_a_lock_while_streaming removed_while_streaming

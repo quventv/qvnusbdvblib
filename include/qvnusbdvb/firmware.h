@@ -34,7 +34,7 @@ void qvn_firmware_configure(const char *directory);
 /**
  * Reads a whole firmware file.
  *
- * @param name The file name a driver asks for, without a folder.
+ * @param name The name a driver asks for: a file, or one folder and a file in it.
  * @param data Receives the content, released with free(). Untouched unless the result is QVN_FIRMWARE_OK.
  * @param size Receives the number of bytes.
  * @return Whether the file was read.

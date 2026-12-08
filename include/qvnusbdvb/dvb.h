@@ -61,6 +61,13 @@ void qvn_tuner_close(struct qvn_tuner *tuner);
 const char *qvn_tuner_name(const struct qvn_tuner *tuner);
 
 /**
+ * @param tuner The tuner.
+ * @param delivery A delivery system.
+ * @return Non-zero when the frontend lists the system among those it receives.
+ */
+int qvn_tuner_receives(const struct qvn_tuner *tuner, enum qvn_delivery delivery);
+
+/**
  * Tunes and passes the whole multiplex to qvn_tuner_read.
  *
  * @param tuner The tuner.

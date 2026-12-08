@@ -26,14 +26,14 @@ enum class FirmwareError {
 /// Reads firmware files from one folder.
 class FirmwareDirectory final {
 public:
-    /// The largest file read; the files of the supported chips are a few tens of kilobytes.
+    /// The largest file read, past the largest firmware of the hosted drivers.
     static constexpr std::uintmax_t largest_file = 4U * 1024U * 1024U;
 
     /// @param log Where refusals are written. It must outlive the folder.
     /// @param path The folder, or nothing when the user named none.
     FirmwareDirectory(const Log& log, std::optional<std::filesystem::path> path);
 
-    /// @param name A file name without a folder.
+    /// @param name A file name, or a folder of the firmware folder and a file in it.
     /// @return The content of the file, or why it was not read.
     [[nodiscard]] std::expected<std::vector<std::uint8_t>, FirmwareError> read(std::string_view name) const;
 

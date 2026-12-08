@@ -128,6 +128,8 @@ void binds_from_descriptors()
     check(tuner.has_value(), "the driver to bind the device and register a tuner");
     if (tuner) {
         check((*tuner)->name() == "Silicon Labs Si2168", "the frontend of the demodulator driver, got " + (*tuner)->name());
+        check((*tuner)->deliveries() == std::vector{qvn::bridge::Delivery::dvbt, qvn::bridge::Delivery::dvbt2},
+              "the terrestrial systems the demodulator lists");
     }
 }
 
@@ -305,6 +307,15 @@ void removed_while_streaming()
 void removed_while_idle_and_released_while_streaming()
 {
     Stick stick;
+    {
+        auto transport = stick.plug();
+        const auto tuner = KernelTuner::open(quiet, *transport);
+        check(tuner && (*tuner)->present(), "a tuner that is there");
+        transport->unplug();
+        transport->announce_removal();
+        check(tuner && !(*tuner)->present(), "the notice of the system to be enough, with no transfer made");
+        check(tuner && (*tuner)->deliveries().size() == 2, "what the tuner received to be remembered");
+    }
     {
         auto transport = stick.plug();
         const auto tuner = KernelTuner::open(quiet, *transport);

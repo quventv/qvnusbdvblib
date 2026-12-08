@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /// @file
 /// `qvnusbdvb probe` says which attached devices the hosted drivers claim.
-/// `qvnusbdvb serve` binds the first claimed device and serves its tuner on a local socket; with `--child` it
+/// `qvnusbdvb serve` binds the first claimed device, following one that loads its firmware and appears again,
+/// and serves its tuner on a local socket; with `--child` it
 /// ends with the process named and with the device. Once clients can connect it writes one line on standard
 /// output that starts with `serving `.
 /// `--firmware` names the folder the drivers read firmware from; nothing is read from anywhere else.
@@ -10,6 +11,7 @@
 /// one read the status and the `serving ` line, never the other output.
 
 #include "bridge/server.hpp"
+#include "bring_up.hpp"
 #include "firmware/directory.hpp"
 #include "kernel_messages.hpp"
 #include "kernel_tuner.hpp"
@@ -21,6 +23,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
@@ -123,20 +126,58 @@ std::jthread watch_parent(const qvn::Log& log, pid_t parent)
     });
 }
 
-/// Binds the device and serves it until the process is told to end.
-int serve(const qvn::Log& log, const Options& options, const qvn::UsbDevice& device)
+/// A device in use: the tuner is released before the transport it speaks through.
+struct Opened {
+    std::unique_ptr<qvn::LibusbTransport> transport;
+    std::unique_ptr<qvn::KernelTuner> tuner;
+};
+
+/// @return The device opened and its tuner bound, or why it cannot be used.
+std::expected<Opened, std::string> open_device(const qvn::Log& log, const qvn::UsbDevice& device)
 {
-    const auto transport = qvn::LibusbTransport::open(log, device.bus, device.address, 0);
+    auto transport = qvn::LibusbTransport::open(log, device.bus, device.address);
     if (!transport) {
-        log.write(qvn::LogLevel::error, "the device cannot be opened: {}", transport.error());
-        return 5;
+        return std::unexpected("the device cannot be opened: " + transport.error());
     }
-    const auto tuner = qvn::KernelTuner::open(log, **transport);
+    auto tuner = qvn::KernelTuner::open(log, **transport);
     if (!tuner) {
-        log.write(qvn::LogLevel::error, "{}", tuner.error());
+        return std::unexpected(tuner.error());
+    }
+    return Opened{std::move(*transport), std::move(*tuner)};
+}
+
+/// @return The attached devices a hosted driver claims; none where they cannot be listed, which is logged.
+std::vector<qvn::UsbDevice> claimed_devices(const qvn::Log& log, std::span<const qvn::UsbDevice> devices)
+{
+    std::vector<qvn::UsbDevice> claimed;
+    for (const qvn::UsbDevice& device : devices) {
+        if (const char* driver = qvn_usb_driver_for(device.vendor, device.product)) {
+            claimed.push_back(device);
+            log.write(qvn::LogLevel::debug, "{:04x}:{:04x} is claimed by {}", device.vendor, device.product, driver);
+        }
+    }
+    return claimed;
+}
+
+/// Binds a claimed device and serves it until the process is told to end.
+int serve(const qvn::Log& log, const Options& options, const qvn::UsbBus& bus, std::span<const qvn::UsbDevice> claimed)
+{
+    const auto opened = qvn::open_or_follow(
+        claimed, [&](const qvn::UsbDevice& device) { return open_device(log, device); },
+        [&] {
+            const auto devices = bus.devices();
+            if (!devices) {
+                log.write(qvn::LogLevel::warn, "the USB devices cannot be listed: {}", devices.error());
+                return std::vector<qvn::UsbDevice>{};
+            }
+            return claimed_devices(log, *devices);
+        },
+        [] { std::this_thread::sleep_for(std::chrono::milliseconds(250)); });
+    if (!opened) {
+        log.write(qvn::LogLevel::error, "{}", opened.error());
         return 5;
     }
-    auto server = qvn::bridge::Server::listen(log, **tuner, {.socket = options.socket, .ends_with_device = options.parent != 0});
+    auto server = qvn::bridge::Server::listen(log, *opened->tuner, {.socket = options.socket, .ends_with_device = options.parent != 0});
     if (!server) {
         log.write(qvn::LogLevel::error, "{}", server.error());
         return 2;
@@ -154,7 +195,7 @@ int serve(const qvn::Log& log, const Options& options, const qvn::UsbDevice& dev
         }
     });
     const std::jthread watching = watch_parent(log, options.parent);
-    std::println("serving {} on {}", (*tuner)->name(), options.socket.string());
+    std::println("serving {} on {}", opened->tuner->name(), options.socket.string());
     // Whoever started the process waits for this line, which a pipe would otherwise hold back.
     std::fflush(stdout);
     int received = 0;
@@ -198,14 +239,12 @@ int main(int argc, char* argv[])
         return 2;
     }
 
-    std::vector<qvn::UsbDevice> claimed;
-    for (const qvn::UsbDevice& device : *devices) {
-        if (const char* driver = qvn_usb_driver_for(device.vendor, device.product)) {
-            claimed.push_back(device);
-            std::println("{:04x}:{:04x} is claimed by {}", device.vendor, device.product, driver);
-        }
-    }
+    const std::vector<qvn::UsbDevice> claimed = claimed_devices(log, *devices);
     if (!options->serve) {
+        for (const qvn::UsbDevice& device : claimed) {
+            std::println("{:04x}:{:04x} is claimed by {}", device.vendor, device.product,
+                         qvn_usb_driver_for(device.vendor, device.product));
+        }
         std::println("{} USB device(s) seen, {} claimed", devices->size(), claimed.size());
         return claimed.empty() ? 4 : 0;
     }
@@ -213,5 +252,5 @@ int main(int argc, char* argv[])
         log.write(qvn::LogLevel::error, "no supported tuner is attached");
         return 4;
     }
-    return serve(log, *options, claimed.front());
+    return serve(log, *options, *bus, claimed);
 }

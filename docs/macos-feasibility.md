@@ -65,7 +65,7 @@ repository does not carry them and a product cannot assume it may.
 
 | Project | Commit | Licence | Use here |
 |---|---|---|---|
-| [Linux](https://github.com/gregkh/linux) | `v7.3.8` | GPL-2.0 | `si2157`, `si2168`, `em28xx` (cards, core, DVB, I2C), `dvb-core`, unchanged |
+| [Linux](https://github.com/gregkh/linux) | `v7.3.8` | GPL-2.0 | every DVB USB driver but `cx231xx`, their demodulators and tuners, `dvb-core` and `regmap`, unchanged |
 | [webcamd](https://github.com/hselasky/webcamd) | `5e085e420fe9` (April 2023) | BSD-2-Clause; its I2C core and mux are GPL | threads, completions, work queues, timers, device files, I2C core and mux, module init |
 | [dualhd-mac](https://github.com/mattrasband/dualhd-mac) | `3e7862cb19be` | GPL-2.0 | reference only |
 
@@ -133,10 +133,11 @@ The process does not watch for a removed device to return, although binding the 
 | Cases | What they run | Conditions covered |
 |---|---|---|
 | 16 transport | the common rules on the simulated device | short reads, time limits, stall, kill against resubmission, removal and return |
+| 4 bring-up | following a device that loads its firmware and appears again | a second tuner already attached, a bounded wait |
 | 5 firmware | the firmware folder | names with folders, empty, oversized and absent files, the log level |
-| 17 server | the socket protocol with a scripted tuner | malformed and oversized messages, second clients, slow and vanishing clients, socket files, a wait that fails, signal measures |
-| 9 chip probe | `si2168` and `si2157` on a scripted I2C bus | silent, failing, unknown and absent chips, the driver's message about a refusal |
-| 16 bridge | `em28xx` register, I2C and URB code | streaming, stall, removal, blocking calls under a lock, firmware sound, damaged, missing, truncated, answers of both chips damaged over 40 seeds |
+| 21 server | the socket protocol with a scripted tuner | malformed and oversized messages, second clients, slow and vanishing clients, socket files, a wait that fails, signal measures, removal while idle, a tuner without DVB-T2 |
+| 11 probe | the device tables, and `si2168` with `si2157` on a scripted I2C bus | one device of each family, identifiers two drivers claim, silent, failing, unknown and absent chips, the driver's message about a refusal |
+| 18 bridge | `em28xx` register, I2C and URB code | streaming, stall, removal, blocking calls under a lock, firmware sound, damaged, missing, truncated, answers of both chips damaged over 40 seeds |
 | 10 device | probe to socket on a simulated soloHD | refused descriptors, lock, DVB-T and T2, pipe selection, stop, no signal, no firmware, removal and rebinding, isochronous |
 | 3 command line | `probe` and `serve` | refused arguments, no device attached (skipped while a tuner is plugged in) |
 

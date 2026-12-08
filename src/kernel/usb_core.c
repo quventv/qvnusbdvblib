@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only AND BSD-2-Clause */
 /*
- * The Linux USB calls em28xx makes, over a transport.
+ * The Linux USB calls the hosted drivers make, over a transport.
  *
  * usb_register, usb_deregister and the URB, endpoint, interface data, pipe and error helpers are taken or
  * adapted from kernel/linux_usb.c of webcamd, Copyright (c) 2009-2021 Hans Petter Selasky, under the two clause
@@ -184,27 +184,55 @@ qvn_usb_node_destroy(struct qvn_usb_node *node)
 	kfree(node);
 }
 
+/* The last entry of a driver's table that names the identifier, or NULL. */
+static const struct usb_device_id *
+qvn_usb_claim(const struct usb_driver *driver, uint16_t vendor, uint16_t product)
+{
+	const struct usb_device_id *id, *claim = NULL;
+
+	/* A table ends with an entry that asks to match nothing. */
+	for (id = driver->id_table; id != NULL && id->match_flags != 0; id++) {
+		if ((id->match_flags & USB_DEVICE_ID_MATCH_DEVICE) == USB_DEVICE_ID_MATCH_DEVICE &&
+		    id->idVendor == vendor && id->idProduct == product)
+			claim = id;
+	}
+	return (claim);
+}
+
 const struct usb_driver *
-qvn_usb_match(uint16_t vendor, uint16_t product, const struct usb_device_id **match)
+qvn_usb_match(uint16_t vendor, uint16_t product, int candidate, const struct usb_device_id **match)
 {
 	const struct usb_driver *driver;
-	const struct usb_device_id *id;
 	const struct usb_driver *found = NULL;
+	int claiming = 0;
 
 	atomic_lock();
 	LIST_FOREACH(driver, &qvn_usb_drivers, linux_driver_list) {
-		/* A table ends with an entry that asks to match nothing. */
-		for (id = driver->id_table; id != NULL && id->match_flags != 0; id++) {
-			if ((id->match_flags & USB_DEVICE_ID_MATCH_DEVICE) == USB_DEVICE_ID_MATCH_DEVICE &&
-			    id->idVendor == vendor && id->idProduct == product) {
-				found = driver;
-				if (match != NULL)
-					*match = id;
-			}
+		if (qvn_usb_claim(driver, vendor, product) != NULL)
+			claiming++;
+	}
+	/* Registration adds at the head, so the driver registered first is the last and comes first here. */
+	LIST_FOREACH(driver, &qvn_usb_drivers, linux_driver_list) {
+		const struct usb_device_id *claim = qvn_usb_claim(driver, vendor, product);
+
+		if (claim != NULL && --claiming == candidate) {
+			found = driver;
+			if (match != NULL)
+				*match = claim;
 		}
 	}
 	atomic_unlock();
 	return (found);
+}
+
+int
+qvn_usb_candidates(uint16_t vendor, uint16_t product)
+{
+	int candidates = 0;
+
+	while (qvn_usb_match(vendor, product, candidates, NULL) != NULL)
+		candidates++;
+	return (candidates);
 }
 
 int
@@ -228,7 +256,7 @@ usb_deregister(struct usb_driver *drv)
 const char *
 qvn_usb_driver_for(uint16_t vendor, uint16_t product)
 {
-	const struct usb_driver *driver = qvn_usb_match(vendor, product, NULL);
+	const struct usb_driver *driver = qvn_usb_match(vendor, product, 0, NULL);
 
 	return (driver == NULL ? NULL : driver->name);
 }

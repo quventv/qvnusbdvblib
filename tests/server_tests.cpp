@@ -54,8 +54,19 @@ public:
     std::atomic<int> tuned_plp = -1;
     std::atomic<int> stops = 0;
     std::atomic<std::uint64_t> read_bytes = 0;
+    /// Whether the tuner receives DVB-T2 beside DVB-T.
+    std::atomic<bool> second_generation = true;
+    std::atomic<bool> attached = true;
 
     std::string name() const override { return "Scripted tuner"; }
+
+    std::vector<qvn::bridge::Delivery> deliveries() const override
+    {
+        using qvn::bridge::Delivery;
+        return second_generation ? std::vector{Delivery::dvbt, Delivery::dvbt2} : std::vector{Delivery::dvbt};
+    }
+
+    bool present() override { return attached; }
 
     std::expected<void, TunerError> tune(const qvn::bridge::TuneRequest& request) override
     {
@@ -379,10 +390,56 @@ void ends_with_its_device()
     tuner.signal_error = static_cast<int>(TunerError::removed);
     check(ask(control, tune_message()).value("ok", false), "the tune");
     check(control.receive_until("state", "removed").has_value(), "the client to be told before the server ends");
-    for (int turn = 0; turn < 200 && ended < 0; ++turn) {
-        std::this_thread::sleep_for(10ms);
+    check(eventually([&] { return ended >= 0; }) && ended == 1, "serving to end as asked once the device is gone");
+}
+
+void removed_while_nothing_is_tuned()
+{
+    Running running;
+    const auto control = running.open("control");
+    check(ask(*control, {{"command", "info"}}).value("state", std::string()) == "idle", "an idle tuner");
+    running.tuner.attached = false;
+    check(control->receive_until("state", "removed").has_value(), "the removal to be announced with no request");
+    check(ask(*control, tune_message()).value("error", std::string()) == "device.removed", "no tune on a removed device");
+    control->close();
+    const auto again = running.open("control");
+    check(ask(*again, {{"command", "info"}}).value("state", std::string()) == "removed", "the removal to outlast the client");
+}
+
+void a_supervised_server_ends_with_an_idle_device()
+{
+    const Folder folder;
+    ScriptedTuner tuner;
+    auto listening = Server::listen(quiet, tuner, ServerOptions{.socket = folder.socket(), .ends_with_device = true});
+    check(listening.has_value(), "the server to listen");
+    if (!listening) {
+        return;
     }
-    check(ended == 1, "serving to end as asked once the device is gone");
+    std::atomic<int> ended = -1;
+    std::jthread thread([&](const std::stop_token& stop) { ended = (*listening)->run(stop) ? 1 : 0; });
+    tuner.attached = false;
+    check(eventually([&] { return ended >= 0; }) && ended == 1, "serving to end with a device nobody asked about");
+}
+
+void only_what_the_tuner_receives()
+{
+    Running running;
+    running.tuner.second_generation = false;
+    const auto control = running.open("control");
+    check(ask(*control, {{"command", "info"}})["delivery_systems"] == json{"DVBT"}, "the systems of the tuner alone");
+    json second = tune_message();
+    second["delivery_system"] = "DVBT2";
+    const json refused = ask(*control, second);
+    check(refused.value("error", std::string()) == "request.invalid" && refused.value("field", std::string()) == "delivery_system",
+          "a system the tuner does not receive to be refused, got " + refused.dump());
+    check(running.tuner.tuned_hz == 0, "and never to reach it");
+
+    BridgeClient turned_away(running.folder.socket());
+    turned_away.send(json{{"protocol", 2}, {"role", "control"}});
+    const auto busy = turned_away.receive();
+    check(busy && busy->value("error", std::string()) == "control.busy" && busy->value("name", std::string()) == "Scripted tuner"
+              && (*busy)["delivery_systems"] == json{"DVBT"},
+          "a client turned away to be told which tuner is in use, got " + (busy ? busy->dump() : "nothing"));
 }
 
 void passing_and_lasting_status_faults()
@@ -593,6 +650,9 @@ int main(int argc, char* argv[])
         {"reading_that_fails", reading_that_fails},
         {"measures_while_tuned", measures_while_tuned},
         {"ends_with_its_device", ends_with_its_device},
+        {"removed_while_nothing_is_tuned", removed_while_nothing_is_tuned},
+        {"a_supervised_server_ends_with_an_idle_device", a_supervised_server_ends_with_an_idle_device},
+        {"only_what_the_tuner_receives", only_what_the_tuner_receives},
         {"passing_and_lasting_status_faults", passing_and_lasting_status_faults},
         {"slow_stream_client", slow_stream_client},
         {"stream_close_reasons", stream_close_reasons},

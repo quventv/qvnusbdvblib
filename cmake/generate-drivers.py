@@ -71,8 +71,10 @@ def makefile_text(path, symbols):
             blocks.append((opened.group(1) or opened.group(2)) in symbols)
         elif line.startswith('endif'):
             blocks.pop()
-        elif line.startswith('else'):
+        elif re.match(r'else\s*(#.*)?$', line):
             blocks[-1] = not blocks[-1]
+        elif re.match(r'\s*(ifeq|ifneq|ifdef|ifndef|else)\b', line):
+            sys.exit(f'{path}: this condition cannot be read: {line.strip()}')
         elif all(blocks):
             kept.append(line)
     return '\n'.join(kept)

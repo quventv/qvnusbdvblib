@@ -49,6 +49,26 @@ std::string_view name_of(Server::State state) noexcept
     std::unreachable();
 }
 
+std::string_view name_of(Delivery delivery) noexcept
+{
+    switch (delivery) {
+    case Delivery::dvbt: return "DVBT";
+    case Delivery::dvbt2: return "DVBT2";
+    }
+    std::unreachable();
+}
+
+/// Writes what a client is told of the tuner itself.
+void identify(Json& message, const Tuner& tuner)
+{
+    message["name"] = tuner.name();
+    Json systems = Json::array();
+    for (const Delivery delivery : tuner.deliveries()) {
+        systems.push_back(name_of(delivery));
+    }
+    message["delivery_systems"] = std::move(systems);
+}
+
 /// @return The system's description of the last failure.
 std::string last_error()
 {
@@ -370,6 +390,10 @@ bool Server::run(const std::stop_token& stop)
 
         follow_tuner();
         pass_stream();
+        // A tuned tuner reports its own removal; an idle one is only asked here.
+        if (!_session->tuned() && _session->state != State::removed && !_tuner.present()) {
+            enter(State::removed);
+        }
 
         if (_control && (!_control->flush() || _control->closing())) {
             drop_control("the client left");
@@ -454,9 +478,12 @@ void Server::handle(Connection& connection, const std::string& line)
 void Server::handle_opening(Connection& connection, const std::string& line)
 {
     const Json message = Json::parse(line, nullptr, false);
-    const auto refuse = [&](const char* error) {
+    const auto refuse = [&](const char* error, Json reply = Json::object()) {
         _log.write(LogLevel::info, "a connection was refused: {}", error);
-        connection.send(Json{{"ok", false}, {"error", error}, {"protocol", protocol_version}});
+        reply["ok"] = false;
+        reply["error"] = error;
+        reply["protocol"] = protocol_version;
+        connection.send(reply);
         connection.close_after_flush();
     };
     if (!message.is_object()) {
@@ -471,7 +498,10 @@ void Server::handle_opening(Connection& connection, const std::string& line)
         return refuse("role.unknown");
     }
     if (control && _control) {
-        return refuse("control.busy");
+        // Whoever is turned away can still say which tuner is in use.
+        Json tuner = Json::object();
+        identify(tuner, _tuner);
+        return refuse("control.busy", std::move(tuner));
     }
     if (!control && !_control) {
         return refuse("stream.no_control");
@@ -521,8 +551,7 @@ void Server::handle_request(const std::string& line)
     const Json command = message.value("command", Json());
 
     if (command == "info") {
-        reply["name"] = _tuner.name();
-        reply["delivery_systems"] = {"DVBT", "DVBT2"};
+        identify(reply, _tuner);
         reply["state"] = name_of(_session->state);
         return answer(nullptr);
     }
@@ -558,8 +587,8 @@ void Server::handle_request(const std::string& line)
         return answer("device.removed");
     }
     const auto request = tune_request(message);
-    if (!request) {
-        reply["field"] = request.error();
+    if (!request || !std::ranges::contains(_tuner.deliveries(), request->delivery)) {
+        reply["field"] = request ? std::string("delivery_system") : request.error();
         return answer("request.invalid");
     }
     const auto tuned = _tuner.tune(*request);

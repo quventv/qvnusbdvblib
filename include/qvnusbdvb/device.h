@@ -17,14 +17,23 @@ extern "C" {
 struct qvn_device;
 
 /**
- * Runs the probe of the claiming driver on each interface and waits until its extensions have
+ * @param vendor The USB vendor identifier.
+ * @param product The USB product identifier.
+ * @return How many hosted drivers claim the identifier.
+ */
+int qvn_usb_candidates(uint16_t vendor, uint16_t product);
+
+/**
+ * Runs the probe of one claiming driver on each interface and waits until its extensions have
  * initialised. qvn_kernel_start must have run.
  *
  * @param transport The device, which must outlive the binding.
  * @param description Its descriptors.
- * @return The bound device, or NULL when no driver claims it or every probe refused it.
+ * @param candidate Which claiming driver, from zero, the one qvn_usb_driver_for names.
+ * @return The bound device, or NULL when there is no such driver or every probe refused the device.
  */
-struct qvn_device *qvn_device_bind(struct qvn_usb_transport *transport, const struct qvn_usb_description *description);
+struct qvn_device *qvn_device_bind(struct qvn_usb_transport *transport, const struct qvn_usb_description *description,
+    int candidate);
 
 /**
  * Runs the driver's disconnect, as when the device is unplugged, and releases the binding. Every tuner

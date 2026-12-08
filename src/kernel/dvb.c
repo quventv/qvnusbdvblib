@@ -23,6 +23,8 @@ struct qvn_tuner {
 	struct cdev_handle *demux;
 	struct cdev_handle *dvr;
 	char name[128];
+	/* One bit for each qvn_delivery the frontend lists. */
+	unsigned int receives;
 };
 
 static enum qvn_dvb_result
@@ -49,6 +51,9 @@ qvn_tuner_open(void)
 {
 	struct qvn_tuner *tuner = kzalloc(sizeof(*tuner), GFP_KERNEL);
 	struct dvb_frontend_info info = {};
+	struct dtv_property systems = { .cmd = DTV_ENUM_DELSYS };
+	struct dtv_properties listing = { .num = 1, .props = &systems };
+	u32 i;
 
 	if (tuner == NULL)
 		return (NULL);
@@ -56,11 +61,18 @@ qvn_tuner_open(void)
 	tuner->demux = linux_open(QVN_FIRST(F_V4B_DVB_DEMUX), O_RDWR | O_NONBLOCK);
 	tuner->dvr = linux_open(QVN_FIRST(F_V4B_DVB_DVR), O_RDONLY | O_NONBLOCK);
 	if (tuner->frontend == NULL || tuner->demux == NULL || tuner->dvr == NULL ||
-	    qvn_control(tuner->frontend, FE_GET_INFO, &info) != 0) {
+	    qvn_control(tuner->frontend, FE_GET_INFO, &info) != 0 ||
+	    qvn_control(tuner->frontend, FE_GET_PROPERTY, &listing) != 0) {
 		qvn_tuner_close(tuner);
 		return (NULL);
 	}
 	strlcpy(tuner->name, info.name, sizeof(tuner->name));
+	for (i = 0; i < systems.u.buffer.len && i < sizeof(systems.u.buffer.data); i++) {
+		if (systems.u.buffer.data[i] == SYS_DVBT)
+			tuner->receives |= 1U << QVN_DELIVERY_DVBT;
+		else if (systems.u.buffer.data[i] == SYS_DVBT2)
+			tuner->receives |= 1U << QVN_DELIVERY_DVBT2;
+	}
 	return (tuner);
 }
 
@@ -86,6 +98,12 @@ const char *
 qvn_tuner_name(const struct qvn_tuner *tuner)
 {
 	return (tuner->name);
+}
+
+int
+qvn_tuner_receives(const struct qvn_tuner *tuner, enum qvn_delivery delivery)
+{
+	return ((tuner->receives & (1U << delivery)) != 0);
 }
 
 enum qvn_dvb_result

@@ -57,7 +57,7 @@ Refused, after which the server closes the connection. `protocol` states the ver
 | `message.malformed` | the line is not a JSON object |
 | `protocol.unsupported` | `protocol` is missing or is not 2 |
 | `role.unknown` | `role` is neither `control` nor `stream` |
-| `control.busy` | a control connection is already served |
+| `control.busy` | a control connection is already served; the reply also carries `name` and `delivery_systems` |
 | `stream.busy` | a stream connection is already served |
 | `stream.no_control` | no control connection is open |
 | `message.too_large` | the line passed 4096 bytes (this reply carries no `protocol`) |
@@ -73,7 +73,7 @@ also arrive on this connection, between replies; they have `event` and never `ok
 
 | Request | Fields of a successful reply |
 |---|---|
-| `{"command":"info"}` | `name` (string), `delivery_systems` (`["DVBT","DVBT2"]`), `state` |
+| `{"command":"info"}` | `name` (string), `delivery_systems` (those the tuner receives, of `"DVBT"` and `"DVBT2"`), `state` |
 | `{"command":"status"}` | `state`, `stream_bytes`, `discarded_bytes`, `overflows`; while tuned also `strength_mdbm` and `cnr_mdb` |
 | `{"command":"tune",...}` | none |
 | `{"command":"stop"}` | none |
@@ -94,7 +94,7 @@ with no stream connection open, `overflows` the times the driver dropped data th
 
 | Field | Values |
 |---|---|
-| `delivery_system` | `"DVBT"` or `"DVBT2"` |
+| `delivery_system` | one of `delivery_systems` |
 | `frequency_hz` | integer, 42000000 to 1002000000 |
 | `bandwidth_hz` | integer: 1712000, 5000000, 6000000, 7000000, 8000000 or 10000000 |
 | `plp` | optional, DVB-T2 only: integer 0 to 255; absent leaves the choice to the demodulator |
@@ -131,8 +131,8 @@ The server announces the changes it makes on its own:
 
 with `locked`, `tuning` (a lock was lost; `no_signal` follows after ten seconds without a new one),
 `no_signal`, `failed` or `removed`. What a reply already tells (`tune`, `stop`) is not announced. Events
-read before the reply to a `tune` belong to the tune before it. A removal while the tuner is idle is
-noticed at the next `tune`.
+read before the reply to a `tune` belong to the tune before it. A removal is announced while the tuner is
+idle too; on a system without a removal notice it is found by the next transfer.
 
 ```
 {"event":"stream.closed","reason":"slow_consumer"}
@@ -170,5 +170,5 @@ that leaves more than 64 KiB of replies unread is closed.
 
 ## Not in version 2
 
-Signal strength and quality, PID filtering, more than one tuner or client, and noticing
-that a removed device has come back.
+A quality percentage, PID filtering, more than one tuner or client, and noticing that a removed
+device has come back.

@@ -383,7 +383,7 @@ void many_threads()
 void libusb_refuses_an_absent_device()
 {
     // No bus carries 255 devices, so nothing sits at this place.
-    const auto opened = qvn::LibusbTransport::open(quiet, 255, 255, 0);
+    const auto opened = qvn::LibusbTransport::open(quiet, 255, 255);
     check(!opened && !opened.error().empty(), "a refusal that says why");
 }
 

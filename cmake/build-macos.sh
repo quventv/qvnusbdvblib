@@ -31,6 +31,8 @@ mkdir -p "$driver" "$work/source/qvnusbdvb" "$work/source/upstream"
 cp "$work/build/qvnusbdvb" "$driver/qvnusbdvb"
 strip -x "$driver/qvnusbdvb"
 cp "$root/LICENSE" "$driver/LICENSE"
+# The parts taken from webcamd ask for their notice beside the program, not only in its source.
+cp "$root/LICENSES/webcamd.txt" "$driver/webcamd.txt"
 # The program may name no library but the system's.
 if otool -L "$driver/qvnusbdvb" | tail -n +2 | grep -vq -e '/usr/lib/' -e '/System/Library/'; then
     echo "The program refers to a library of the builder" >&2
@@ -44,5 +46,6 @@ rm -rf "$work/source/upstream/media_tree/.git" "$work/source/upstream/webcamd/.g
 libusb=$(pkg-config --modversion libusb-1.0)
 curl -fsSL -o "$work/source/upstream/libusb-$libusb.tar.bz2" \
     "https://github.com/libusb/libusb/releases/download/v$libusb/libusb-$libusb.tar.bz2"
+tar -xjOf "$work/source/upstream/libusb-$libusb.tar.bz2" "libusb-$libusb/COPYING" > "$driver/libusb-COPYING"
 tar -czf "$driver/qvnusbdvb-source.tar.gz" -C "$work/source" qvnusbdvb upstream
 "$driver/qvnusbdvb" probe

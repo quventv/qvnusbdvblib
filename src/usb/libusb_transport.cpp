@@ -26,10 +26,40 @@ qvn_usb_status status_of_transfer(libusb_transfer_status status) noexcept
     return QVN_USB_FAILED;
 }
 
+/// Claims every interface of the active configuration that the system does not keep for itself.
+/// @return The claimed interfaces, or the failure of the last claim when there is none.
+std::expected<std::vector<int>, int> claim_interfaces(const Log& log, libusb_device_handle* device)
+{
+    libusb_config_descriptor* config = nullptr;
+    if (const int error = libusb_get_active_config_descriptor(libusb_get_device(device), &config); error != LIBUSB_SUCCESS) {
+        return std::unexpected(error);
+    }
+    const std::unique_ptr<libusb_config_descriptor, void (*)(libusb_config_descriptor*)> owned(config, libusb_free_config_descriptor);
+    std::vector<int> claimed;
+    int refusal = LIBUSB_ERROR_NOT_FOUND;
+    for (const libusb_interface& interface_ : std::span(config->interface, config->bNumInterfaces)) {
+        if (interface_.num_altsetting == 0) {
+            continue;
+        }
+        const int number = interface_.altsetting[0].bInterfaceNumber;
+        if (const int error = libusb_claim_interface(device, number); error != LIBUSB_SUCCESS) {
+            // An audio or remote control interface may stay with the system.
+            refusal = error;
+            log.write(LogLevel::info, "interface {} cannot be claimed: {}", number, libusb_strerror(error));
+            continue;
+        }
+        claimed.push_back(number);
+    }
+    if (claimed.empty()) {
+        return std::unexpected(refusal);
+    }
+    return claimed;
+}
+
 }  // namespace
 
 std::expected<std::unique_ptr<LibusbTransport>, std::string> LibusbTransport::open(
-    const Log& log, std::uint8_t bus, std::uint8_t address, int interface_number)
+    const Log& log, std::uint8_t bus, std::uint8_t address)
 {
     libusb_context* context = nullptr;
     if (const int status = libusb_init_context(&context, nullptr, 0); status != LIBUSB_SUCCESS) {
@@ -48,8 +78,14 @@ std::expected<std::unique_ptr<LibusbTransport>, std::string> LibusbTransport::op
     if (list != nullptr) {
         libusb_free_device_list(list, 1);
     }
+    std::vector<int> claimed;
     if (status == LIBUSB_SUCCESS) {
-        status = libusb_claim_interface(device, interface_number);
+        if (auto interfaces = claim_interfaces(log, device)) {
+            claimed = std::move(*interfaces);
+        }
+        else {
+            status = interfaces.error();
+        }
     }
     if (status != LIBUSB_SUCCESS) {
         if (device != nullptr) {
@@ -59,14 +95,16 @@ std::expected<std::unique_ptr<LibusbTransport>, std::string> LibusbTransport::op
         return std::unexpected(libusb_strerror(status));
     }
     log.write(LogLevel::info, "opened the device on bus {} address {}", bus, address);
-    return std::unique_ptr<LibusbTransport>(new LibusbTransport(log, context, device, interface_number));
+    auto transport = std::unique_ptr<LibusbTransport>(new LibusbTransport(log, context, device, std::move(claimed)));
+    transport->watch_for_removal();
+    return transport;
 }
 
-LibusbTransport::LibusbTransport(const Log& log, libusb_context* context, libusb_device_handle* device, int interface_number) :
+LibusbTransport::LibusbTransport(const Log& log, libusb_context* context, libusb_device_handle* device, std::vector<int> claimed) :
     UsbTransport(log),
     _context(context),
     _device(device),
-    _interface(interface_number),
+    _claimed(std::move(claimed)),
     _events([context](const std::stop_token& stop) {
         while (!stop.stop_requested()) {
             timeval wait{.tv_sec = 0, .tv_usec = 100'000};
@@ -76,14 +114,44 @@ LibusbTransport::LibusbTransport(const Log& log, libusb_context* context, libusb
 {
 }
 
+void LibusbTransport::watch_for_removal()
+{
+    if (libusb_has_capability(LIBUSB_CAP_HAS_HOTPLUG) == 0) {
+        log().write(LogLevel::debug, "the system gives no notice of removal; the next transfer finds it");
+        return;
+    }
+    const auto departed = [](libusb_context*, libusb_device* gone, libusb_hotplug_event, void* self) {
+        auto& transport = *static_cast<LibusbTransport*>(self);
+        libusb_device* const mine = libusb_get_device(transport._device);
+        if (libusb_get_bus_number(gone) == libusb_get_bus_number(mine)
+            && libusb_get_device_address(gone) == libusb_get_device_address(mine)) {
+            transport.note_removal();
+        }
+        return 0;
+    };
+    libusb_hotplug_callback_handle registration{};
+    const int error = libusb_hotplug_register_callback(_context, LIBUSB_HOTPLUG_EVENT_DEVICE_LEFT, 0, LIBUSB_HOTPLUG_MATCH_ANY,
+                                                       LIBUSB_HOTPLUG_MATCH_ANY, LIBUSB_HOTPLUG_MATCH_ANY, departed, this, &registration);
+    if (error != LIBUSB_SUCCESS) {
+        log().write(LogLevel::warn, "libusb_hotplug_register_callback: {}", libusb_strerror(error));
+        return;
+    }
+    _departure = registration;
+}
+
 LibusbTransport::~LibusbTransport()
 {
+    if (_departure) {
+        libusb_hotplug_deregister_callback(_context, *_departure);
+    }
     // The event thread still runs here, so cancellations are delivered.
     shut_down();
     _events.request_stop();
     libusb_interrupt_event_handler(_context);
     _events.join();
-    libusb_release_interface(_device, _interface);
+    for (const int number : _claimed) {
+        libusb_release_interface(_device, number);
+    }
     libusb_close(_device);
     libusb_exit(_context);
 }

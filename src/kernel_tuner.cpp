@@ -19,6 +19,19 @@ bridge::TunerError error_of(qvn_dvb_result result) noexcept
     return bridge::TunerError::failed;
 }
 
+/// @return The terrestrial systems the frontend of a tuner receives.
+std::vector<bridge::Delivery> terrestrial(const qvn_tuner* tuner)
+{
+    std::vector<bridge::Delivery> received;
+    if (qvn_tuner_receives(tuner, QVN_DELIVERY_DVBT) != 0) {
+        received.push_back(bridge::Delivery::dvbt);
+    }
+    if (qvn_tuner_receives(tuner, QVN_DELIVERY_DVBT2) != 0) {
+        received.push_back(bridge::Delivery::dvbt2);
+    }
+    return received;
+}
+
 }  // namespace
 
 std::expected<std::unique_ptr<KernelTuner>, std::string> KernelTuner::open(const Log& log, UsbTransport& transport)
@@ -27,24 +40,36 @@ std::expected<std::unique_ptr<KernelTuner>, std::string> KernelTuner::open(const
     if (const qvn_usb_status status = transport.describe(description); status != QVN_USB_OK) {
         return std::unexpected("the device cannot be described");
     }
-    qvn_device* const device = qvn_device_bind(handle_of(transport), &description);
-    if (device == nullptr) {
-        return std::unexpected("no hosted driver accepted the device");
-    }
-    qvn_tuner* const tuner = qvn_tuner_open();
-    if (tuner == nullptr) {
+    std::string refusal = "no hosted driver accepted the device";
+    // A few identifiers are claimed by two drivers, of which one fits the hardware.
+    const int candidates = qvn_usb_candidates(description.vendor, description.product);
+    for (int candidate = 0; candidate < candidates; ++candidate) {
+        qvn_device* const device = qvn_device_bind(handle_of(transport), &description, candidate);
+        if (device == nullptr) {
+            continue;
+        }
+        qvn_tuner* const tuner = qvn_tuner_open();
+        if (tuner != nullptr) {
+            if (auto received = terrestrial(tuner); !received.empty()) {
+                return std::unique_ptr<KernelTuner>(new KernelTuner(log, transport, device, tuner, std::move(received)));
+            }
+        }
+        refusal = tuner != nullptr ? "the tuner receives no terrestrial system" : "the driver bound the device and registered no tuner";
+        log.write(LogLevel::info, "candidate driver {} of {}: {}", candidate + 1, candidates, refusal);
+        qvn_tuner_close(tuner);
         qvn_device_unbind(device);
-        return std::unexpected("the driver bound the device and registered no tuner");
     }
-    return std::unique_ptr<KernelTuner>(new KernelTuner(log, transport, device, tuner));
+    return std::unexpected(refusal);
 }
 
-KernelTuner::KernelTuner(const Log& log, UsbTransport& transport, qvn_device* device, qvn_tuner* tuner) :
+KernelTuner::KernelTuner(const Log& log, UsbTransport& transport, qvn_device* device, qvn_tuner* tuner,
+                         std::vector<bridge::Delivery> deliveries) :
     _log(log),
     _transport(transport),
     _device(device),
     _tuner(tuner),
-    _name(qvn_tuner_name(tuner))
+    _name(qvn_tuner_name(tuner)),
+    _deliveries(std::move(deliveries))
 {
 }
 

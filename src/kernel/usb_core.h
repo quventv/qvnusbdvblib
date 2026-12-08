@@ -37,6 +37,6 @@ void qvn_usb_node_destroy(struct qvn_usb_node *node);
  * @param match Receives the table entry that matched, unless NULL.
  * @return The registered driver that claims the device, or NULL.
  */
-const struct usb_driver *qvn_usb_match(uint16_t vendor, uint16_t product, const struct usb_device_id **match);
+const struct usb_driver *qvn_usb_match(uint16_t vendor, uint16_t product, int candidate, const struct usb_device_id **match);
 
 #endif

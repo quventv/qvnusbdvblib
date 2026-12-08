@@ -95,7 +95,7 @@ public:
     /// @return True on the thread that runs completions.
     [[nodiscard]] bool on_completion_thread() const noexcept;
 
-    /// @return True once a transfer or a request has found the device gone.
+    /// @return True once a transfer, a request or the system has found the device gone.
     [[nodiscard]] bool removed() const noexcept { return _removed; }
 
     /// Reads the descriptors of the device.
@@ -134,6 +134,9 @@ protected:
     /// Cancels what is under way, waits for every completion and stops the completion thread. Later
     /// submissions are answered QVN_USB_DISCONNECTED.
     void shut_down() noexcept;
+
+    /// Records that the device is gone, from any thread, as the system's own notice says it.
+    void note_removal() noexcept;
 
     /// @return The log of the transport.
     [[nodiscard]] const Log& log() const noexcept { return _log; }

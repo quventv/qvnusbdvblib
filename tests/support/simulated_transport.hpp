@@ -48,6 +48,9 @@ public:
     /// Removes the device: what is under way ends with QVN_USB_DISCONNECTED, as does everything after.
     void unplug();
 
+    /// Tells the transport that the device is gone, as the system's hotplug notice does.
+    void announce_removal() { note_removal(); }
+
     /// Halts an endpoint until clear_halt().
     /// @param endpoint The endpoint address.
     void stall(std::uint8_t endpoint);

@@ -28,10 +28,17 @@ bool UsbTransport::on_completion_thread() const noexcept
     return std::this_thread::get_id() == _completions.get_id();
 }
 
+void UsbTransport::note_removal() noexcept
+{
+    if (!_removed.exchange(true)) {
+        _log.write(LogLevel::info, "the device is gone");
+    }
+}
+
 qvn_usb_status UsbTransport::noted(qvn_usb_status status) noexcept
 {
-    if (status == QVN_USB_DISCONNECTED && !_removed.exchange(true)) {
-        _log.write(LogLevel::info, "the device is gone");
+    if (status == QVN_USB_DISCONNECTED) {
+        note_removal();
     }
     return status;
 }

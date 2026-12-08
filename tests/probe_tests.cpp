@@ -2,6 +2,7 @@
 /// @file
 /// Runs the unmodified probe code of the hosted drivers against scripted chips. One case per argument.
 
+#include <qvnusbdvb/device.h>
 #include <qvnusbdvb/kernel.h>
 
 #include "kernel_messages.hpp"
@@ -87,6 +88,13 @@ void claims_every_family()
         check(driver != nullptr && std::string_view(driver) == expected,
             std::format("{} to claim {:04x}:{:04x}, not {}", expected, vendor, product, driver ? driver : "nothing"));
     }
+}
+
+/// Identifiers two drivers list offer both, the first being the one the probe names.
+void two_drivers_claim_one_identifier()
+{
+    check(qvn_usb_candidates(0x0ccd, 0x10b2) == 2 && qvn_usb_candidates(0x05d8, 0x8109) == 2, "two drivers for each");
+    check(qvn_usb_candidates(0x2040, 0x8268) == 1 && qvn_usb_candidates(0x05ac, 0x8268) == 0, "one for the soloHD, none for a stranger");
 }
 
 /// em28xx lists the identifier of the WinTV-soloHD.
@@ -197,6 +205,7 @@ int main(int argc, char* argv[])
     return qvn::testing::run_case(argc, argv, {
         {"claims_solohd", claims_solohd},
         {"claims_every_family", claims_every_family},
+        {"two_drivers_claim_one_identifier", two_drivers_claim_one_identifier},
         {"ignores_strangers", ignores_strangers},
         {"empty_bus", empty_bus},
         {"silent_demodulator", silent_demodulator},
