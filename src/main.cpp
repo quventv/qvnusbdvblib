@@ -2,10 +2,12 @@
 /// @file
 /// `qvnusbdvb probe` says which attached devices the hosted drivers claim.
 /// `qvnusbdvb serve` binds the first claimed device and serves its tuner on a local socket; with `--child` it
-/// ends with the process named and with the device.
+/// ends with the process named and with the device. Once clients can connect it writes one line on standard
+/// output that starts with `serving `.
 /// `--firmware` names the folder the drivers read firmware from; nothing is read from anywhere else.
 /// Exit status 0 on success, 2 on a refused command line or a failure of USB or of the socket,
-/// 4 when `serve` finds no claimed device, 5 when the claimed device cannot be used.
+/// 4 when no claimed device is attached, 5 when the claimed device cannot be used. Programs that start this
+/// one read the status and the `serving ` line, never the other output.
 
 #include "bridge/server.hpp"
 #include "firmware/directory.hpp"
@@ -205,7 +207,7 @@ int main(int argc, char* argv[])
     }
     if (!options->serve) {
         std::println("{} USB device(s) seen, {} claimed", devices->size(), claimed.size());
-        return 0;
+        return claimed.empty() ? 4 : 0;
     }
     if (claimed.empty()) {
         log.write(qvn::LogLevel::error, "no supported tuner is attached");
