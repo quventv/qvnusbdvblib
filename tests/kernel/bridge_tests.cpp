@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/// @file
+/// em28xx, si2168 and the Linux USB calls on a simulated EM28178 bridge. One case per argument.
+
+#include "em28178.hpp"
+#include "harness.h"
+
+#include "support/check.hpp"
+#include "support/chips.hpp"
+#include "support/simulated_transport.hpp"
+#include "usb/handle.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace std::chrono_literals;
+using qvn::testing::check;
+using qvn::testing::command_crc;
+using qvn::testing::demodulator_firmware;
+using qvn::testing::Em28178;
+using qvn::testing::FirmwareFolder;
+using qvn::testing::sound_image;
+using qvn::testing::SimulatedTransport;
+
+namespace {
+
+const qvn::Log quiet(qvn::LogLevel::error);
+
+constexpr std::uint8_t stream_endpoint = 0x84;
+
+/// A bridge, its transport and the driver code over it.
+struct Rig {
+    Em28178 bridge;
+    std::unique_ptr<SimulatedTransport> transport = std::make_unique<SimulatedTransport>(quiet, bridge);
+    qvn_harness* harness;
+
+    explicit Rig(int bulk = 1) : harness(qvn_harness_open(qvn::handle_of(*transport), bulk)) {}
+    Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+    ~Rig() { qvn_harness_close(harness); }
+
+    [[nodiscard]] qvn_stream_counts counts() const
+    {
+        qvn_stream_counts counts{};
+        qvn_harness_stream_counts(harness, &counts);
+        return counts;
+    }
+};
+
+bool is(int error, std::string_view name)
+{
+    return qvn_harness_errno(error) == name;
+}
+
+bool eventually(const std::function<bool()>& condition)
+{
+    const auto limit = std::chrono::steady_clock::now() + 5s;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() > limit) {
+            return false;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+    return true;
+}
+
+void registers()
+{
+    Rig rig;
+    check(qvn_harness_write_register(rig.harness, 0x42, 0xA5) == 1, "a register write of one byte through em28xx");
+    check(qvn_harness_read_register(rig.harness, 0x42) == 0xA5, "the value read back");
+    std::array<std::uint8_t, 1> data{};
+    std::uint32_t actual = 0;
+    check(qvn_harness_control_urb(rig.harness, 0x42, data.data(), 1, &actual) == 0 && actual == 1 && data[0] == 0xA5,
+          "the same value through a control URB");
+}
+
+void control_faults()
+{
+    Rig rig;
+    std::array<std::uint8_t, 4> data{};
+    rig.bridge.shortfall = 3;
+    check(qvn_harness_control_read(rig.harness, 0, 0, data.data(), 4, 100) == 1, "a short read to answer its length");
+    rig.bridge.shortfall = 0;
+    check(is(qvn_harness_control_read(rig.harness, 9, 0, data.data(), 4, 100), "EPIPE"), "an unknown request to stall");
+    check(qvn_harness_control_read(rig.harness, 0, 0, data.data(), 4, 100) == 4, "the next request to succeed");
+    rig.bridge.silent = true;
+    const auto started = std::chrono::steady_clock::now();
+    check(is(qvn_harness_control_read(rig.harness, 0, 0, data.data(), 4, 60), "ETIMEDOUT"), "silence to time out");
+    check(std::chrono::steady_clock::now() - started >= 60ms, "after the time limit");
+    // em28xx_read_reg folds every failure it does not name into EIO.
+    check(is(qvn_harness_read_register(rig.harness, 0), "EIO"), "em28xx to report a failed register read");
+}
+
+void stream(int bulk)
+{
+    Rig rig(bulk);
+    check(qvn_harness_start_stream(rig.harness) == 0, "streaming to start");
+    check(eventually([&] { return rig.counts().completions >= 20; }), "twenty completions");
+    qvn_harness_stop_stream(rig.harness);
+    const qvn_stream_counts stopped = rig.counts();
+    std::this_thread::sleep_for(20ms);
+    check(rig.counts().completions == stopped.completions, "no completion after the stop");
+    check(stopped.bytes > 0 && stopped.misaligned == 0, "transport packets");
+    // The URBs still waiting when the stream stopped were killed and are not counted as errors.
+    check(stopped.errors == 0, "no error");
+}
+
+void bulk_stream() { stream(1); }
+void isochronous_stream() { stream(0); }
+
+void silent_stream_stops()
+{
+    Rig rig;
+    rig.bridge.no_signal = true;
+    check(qvn_harness_start_stream(rig.harness) == 0, "streaming to start");
+    std::this_thread::sleep_for(50ms);
+    check(rig.counts().completions == 0, "no data without a signal");
+    qvn_harness_stop_stream(rig.harness);
+    check(rig.counts().completions == 0, "the stop to return with nothing delivered");
+}
+
+/// A blocking USB call must give the global lock up, or the completion it waits for cannot run.
+void control_read_under_a_lock_while_streaming()
+{
+    Rig rig;
+    rig.bridge.pace = 500us;
+    check(qvn_harness_start_stream(rig.harness) == 0, "streaming to start");
+    std::array<std::uint8_t, 4> data{};
+    std::atomic<int> failed = 0;
+    {
+        // A second reader that holds nothing, so that the two kinds of caller meet.
+        const std::jthread other([&] {
+            std::array<std::uint8_t, 4> mine{};
+            for (int round = 0; round < 200; ++round) {
+                failed += qvn_harness_control_read(rig.harness, 0, 0, mine.data(), 4, 1000) != 4;
+            }
+        });
+        for (int round = 0; round < 200; ++round) {
+            failed += qvn_harness_control_read_locked(rig.harness, data.data(), 4) != 4;
+        }
+    }
+    check(failed == 0, "every read to be answered");
+    const std::uint64_t before = rig.counts().completions;
+    check(eventually([&] { return rig.counts().completions > before + 5; }), "the stream to go on afterwards");
+    qvn_harness_stop_stream(rig.harness);
+}
+
+void stalled_stream_recovers()
+{
+    Rig rig;
+    check(qvn_harness_start_stream(rig.harness) == 0, "streaming to start");
+    check(eventually([&] { return rig.counts().bytes > 0; }), "data");
+    rig.transport->stall(stream_endpoint);
+    check(eventually([&] { return is(rig.counts().last_error, "EPIPE"); }), "the stall to reach the driver");
+    check(qvn_harness_clear_stream_halt(rig.harness) == 0, "the halt to clear");
+    const std::uint64_t before = rig.counts().bytes;
+    check(eventually([&] { return rig.counts().bytes > before; }), "data again");
+    qvn_harness_stop_stream(rig.harness);
+}
+
+void removed_while_streaming()
+{
+    Em28178 bridge;
+    auto transport = std::make_unique<SimulatedTransport>(quiet, bridge);
+    qvn_harness* harness = qvn_harness_open(qvn::handle_of(*transport), 1);
+    const auto counts = [&] {
+        qvn_stream_counts value{};
+        qvn_harness_stream_counts(harness, &value);
+        return value;
+    };
+    check(qvn_harness_start_stream(harness) == 0, "streaming to start");
+    check(eventually([&] { return counts().bytes > 0; }), "data");
+    transport->unplug();
+    std::this_thread::sleep_for(50ms);
+    const qvn_stream_counts gone = counts();
+    std::this_thread::sleep_for(50ms);
+    check(counts().completions == gone.completions, "em28xx not to resubmit to a device that left");
+    // em28xx returns on ESHUTDOWN before counting, so the removal is seen on the next calls.
+    check(is(qvn_harness_read_register(harness, 0), "ENODEV"), "register reads to say the device left");
+    qvn_harness_stop_stream(harness);
+    qvn_harness_close(harness);
+    transport.reset();
+
+    // The device that comes back is a new transport and a new device.
+    Rig returned;
+    check(qvn_harness_start_stream(returned.harness) == 0, "the device that came back to stream");
+    check(eventually([&] { return returned.counts().bytes > 0; }), "data from it");
+    qvn_harness_stop_stream(returned.harness);
+}
+
+/// Attaches and initialises the chips behind the bridge with a firmware folder in a given state.
+void initialise(const std::function<void(const FirmwareFolder&)>& prepare, std::string_view expected, bool boots,
+                bool give_folder = true)
+{
+    const FirmwareFolder folder;
+    prepare(folder);
+    qvn_kernel_start(give_folder ? folder.path().c_str() : nullptr);
+    qvn::testing::SimulatedDemodulator demodulator(command_crc(sound_image()));
+    qvn::testing::ReadyChip tuner({});
+    Rig rig;
+    rig.bridge.place(qvn::testing::demodulator_address, demodulator);
+    rig.bridge.place(qvn::testing::tuner_address, tuner);
+    int initialised = 1;
+    check(qvn_harness_attach_chips(rig.harness, &initialised) == QVN_ATTACH_COMPLETE, "both chips to attach over the bridge");
+    check(is(initialised, expected), std::string("the initialisation to answer ") + std::string(expected) + ", got " + qvn_harness_errno(initialised));
+    check(demodulator.booted == boots, "the demodulator to boot only a sound image");
+}
+
+void sound_firmware()
+{
+    initialise([](const FirmwareFolder& folder) { folder.write(sound_image()); }, "0", true);
+}
+
+void damaged_firmware()
+{
+    initialise([](const FirmwareFolder& folder) {
+        std::vector<std::uint8_t> image = sound_image();
+        image[200] ^= 0x01;
+        folder.write(image);
+    }, "EIO", false);
+}
+
+void missing_firmware()
+{
+    initialise([](const FirmwareFolder&) {}, "ENOENT", false);
+}
+
+void no_firmware_folder()
+{
+    initialise([](const FirmwareFolder& folder) { folder.write(sound_image()); }, "ENOENT", false, false);
+}
+
+void truncated_firmware()
+{
+    initialise([](const FirmwareFolder& folder) {
+        const std::vector<std::uint8_t> image = sound_image();
+        folder.write(std::span(image).first(101));
+    }, "EINVAL", false);
+}
+
+void firmware_that_is_a_folder()
+{
+    initialise([](const FirmwareFolder& folder) { std::filesystem::create_directory(folder.path() / demodulator_firmware); }, "EINVAL", false);
+}
+
+void chips_behind_a_removed_device()
+{
+    qvn::testing::ReadyChip demodulator(qvn::testing::si2168_b40);
+    Rig rig;
+    rig.bridge.place(qvn::testing::demodulator_address, demodulator);
+    rig.transport->unplug();
+    int initialised = 1;
+    check(qvn_harness_attach_chips(rig.harness, &initialised) == QVN_ATTACH_NO_DEMODULATOR, "no chip behind a device that left");
+    check(demodulator.reads == 0, "nothing to reach it");
+}
+
+/// Starts the kernel without firmware before a case that does not name a folder itself.
+std::function<void()> started(void (*body)())
+{
+    return [body] {
+        qvn_kernel_start(nullptr);
+        body();
+    };
+}
+
+}  // namespace
+
+int main(int argc, char* argv[])
+{
+    return qvn::testing::run_case(argc, argv, {
+        {"registers", started(registers)},
+        {"control_faults", started(control_faults)},
+        {"bulk_stream", started(bulk_stream)},
+        {"isochronous_stream", started(isochronous_stream)},
+        {"silent_stream_stops", started(silent_stream_stops)},
+        {"stalled_stream_recovers", started(stalled_stream_recovers)},
+        {"control_read_under_a_lock_while_streaming", started(control_read_under_a_lock_while_streaming)},
+        {"removed_while_streaming", started(removed_while_streaming)},
+        {"chips_behind_a_removed_device", started(chips_behind_a_removed_device)},
+        {"sound_firmware", sound_firmware},
+        {"damaged_firmware", damaged_firmware},
+        {"missing_firmware", missing_firmware},
+        {"no_firmware_folder", no_firmware_folder},
+        {"truncated_firmware", truncated_firmware},
+        {"firmware_that_is_a_folder", firmware_that_is_a_folder},
+    });
+}

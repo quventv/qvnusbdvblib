@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/// @file
+/// `qvnusbdvb probe` says which attached devices the hosted drivers claim.
+/// `qvnusbdvb serve` binds the first claimed device and serves its tuner on a local socket.
+/// `--firmware` names the folder the drivers read firmware from; nothing is read from anywhere else.
+/// Exit status 0 on success, 2 on a refused command line or a failure of USB or of the socket,
+/// 4 when `serve` finds no claimed device, 5 when the claimed device cannot be used.
+
+#include "bridge/server.hpp"
+#include "kernel_tuner.hpp"
+#include "log.hpp"
+#include "usb/libusb_transport.hpp"
+#include "usb_bus.hpp"
+
+#include <qvnusbdvb/kernel.h>
+
+#include <algorithm>
+#include <csignal>
+#include <cstdio>
+#include <filesystem>
+#include <optional>
+#include <print>
+#include <span>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace {
+
+/// What the command line asks for.
+struct Options {
+    bool serve = false;
+    qvn::LogLevel threshold = qvn::LogLevel::warn;
+    const char* firmware = nullptr;
+    std::filesystem::path socket;
+};
+
+/// @return The options of an accepted command line, or nothing.
+std::optional<Options> parse(std::span<char* const> arguments)
+{
+    if (arguments.size() < 2 || arguments.size() % 2 != 0) {
+        return std::nullopt;
+    }
+    Options options;
+    const std::string_view command = arguments[1];
+    if (command != "probe" && command != "serve") {
+        return std::nullopt;
+    }
+    options.serve = command == "serve";
+    for (std::size_t index = 2; index < arguments.size(); index += 2) {
+        const std::string_view name = arguments[index];
+        if (name == "--log") {
+            const auto level = qvn::Log::parse(arguments[index + 1]);
+            if (!level) {
+                return std::nullopt;
+            }
+            options.threshold = *level;
+        }
+        else if (name == "--firmware" && std::filesystem::is_directory(arguments[index + 1])) {
+            options.firmware = arguments[index + 1];
+        }
+        else if (name == "--socket" && options.serve) {
+            options.socket = arguments[index + 1];
+        }
+        else {
+            return std::nullopt;
+        }
+    }
+    if (options.serve && options.socket.empty()) {
+        return std::nullopt;
+    }
+    return options;
+}
+
+/// Binds the device and serves it until the process is told to end.
+int serve(const qvn::Log& log, const Options& options, const qvn::UsbDevice& device)
+{
+    const auto transport = qvn::LibusbTransport::open(log, device.bus, device.address, 0);
+    if (!transport) {
+        log.write(qvn::LogLevel::error, "the device cannot be opened: {}", transport.error());
+        return 5;
+    }
+    const auto tuner = qvn::KernelTuner::open(log, **transport);
+    if (!tuner) {
+        log.write(qvn::LogLevel::error, "{}", tuner.error());
+        return 5;
+    }
+    auto server = qvn::bridge::Server::listen(log, **tuner, {.socket = options.socket});
+    if (!server) {
+        log.write(qvn::LogLevel::error, "{}", server.error());
+        return 2;
+    }
+    sigset_t ending;
+    sigemptyset(&ending);
+    sigaddset(&ending, SIGINT);
+    sigaddset(&ending, SIGTERM);
+    const std::jthread serving([&](const std::stop_token& stop) { (*server)->run(stop); });
+    std::println("serving {} on {}", (*tuner)->name(), options.socket.string());
+    // Whoever started the process waits for this line, which a pipe would otherwise hold back.
+    std::fflush(stdout);
+    int received = 0;
+    sigwait(&ending, &received);
+    log.write(qvn::LogLevel::info, "stopping on signal {}", received);
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char* argv[])
+{
+    const auto options = parse(std::span<char* const>(argv, static_cast<std::size_t>(argc)));
+    if (!options) {
+        std::println(stderr, "usage: qvnusbdvb probe [--firmware <existing folder>] [--log trace|debug|info|warn|error]");
+        std::println(stderr, "       qvnusbdvb serve --socket <path> [--firmware <existing folder>] [--log <level>]");
+        return 2;
+    }
+    // Blocked before any thread starts, so that the one that waits for them is the one that gets them.
+    if (options->serve) {
+        sigset_t ending;
+        sigemptyset(&ending);
+        sigaddset(&ending, SIGINT);
+        sigaddset(&ending, SIGTERM);
+        pthread_sigmask(SIG_BLOCK, &ending, nullptr);
+    }
+
+    const qvn::Log log(options->threshold);
+    qvn_kernel_start(options->firmware);
+
+    const auto bus = qvn::UsbBus::open(log);
+    if (!bus) {
+        log.write(qvn::LogLevel::error, "libusb did not start: {}", bus.error());
+        return 2;
+    }
+    const auto devices = bus->devices();
+    if (!devices) {
+        log.write(qvn::LogLevel::error, "the USB devices cannot be listed: {}", devices.error());
+        return 2;
+    }
+
+    std::vector<qvn::UsbDevice> claimed;
+    for (const qvn::UsbDevice& device : *devices) {
+        if (const char* driver = qvn_usb_driver_for(device.vendor, device.product)) {
+            claimed.push_back(device);
+            std::println("{:04x}:{:04x} is claimed by {}", device.vendor, device.product, driver);
+        }
+    }
+    if (!options->serve) {
+        std::println("{} USB device(s) seen, {} claimed", devices->size(), claimed.size());
+        return 0;
+    }
+    if (claimed.empty()) {
+        log.write(qvn::LogLevel::error, "no supported tuner is attached");
+        return 4;
+    }
+    return serve(log, *options, claimed.front());
+}

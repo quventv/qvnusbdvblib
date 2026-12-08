@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* What the USB core does when a device appears and leaves. */
+
+#include <qvnusbdvb/device.h>
+
+#include "usb_core.h"
+
+struct qvn_device {
+	struct qvn_usb_node *node;
+	const struct usb_driver *driver;
+	/* The interfaces whose probe accepted the device. */
+	struct usb_interface *bound[QVN_USB_MAX_INTERFACES];
+	int bound_count;
+};
+
+struct qvn_device *
+qvn_device_bind(struct qvn_usb_transport *transport, const struct qvn_usb_description *description)
+{
+	const struct usb_device_id *id = NULL;
+	const struct usb_driver *driver = qvn_usb_match(description->vendor, description->product, &id);
+	struct usb_interface *intf;
+	struct qvn_device *device;
+	int i;
+
+	if (driver == NULL) {
+		printk(KERN_ERR "qvnusbdvb: no hosted driver claims %04x:%04x\n", description->vendor,
+		    description->product);
+		return (NULL);
+	}
+	device = kzalloc(sizeof(*device), GFP_KERNEL);
+	if (device == NULL)
+		return (NULL);
+	device->driver = driver;
+	device->node = qvn_usb_node_create(transport, description);
+	if (device->node == NULL) {
+		kfree(device);
+		return (NULL);
+	}
+	for (i = 0; (intf = qvn_usb_node_interface(device->node, i)) != NULL; i++) {
+		int error = driver->probe(intf, id);
+
+		if (error == 0)
+			device->bound[device->bound_count++] = intf;
+		else
+			printk(KERN_INFO "qvnusbdvb: %s refused interface %d with %d\n", driver->name, i, error);
+	}
+	/* em28xx initialises its DVB extension from a work queue. */
+	flush_scheduled_work();
+	if (device->bound_count == 0) {
+		qvn_usb_node_destroy(device->node);
+		kfree(device);
+		return (NULL);
+	}
+	return (device);
+}
+
+void
+qvn_device_unbind(struct qvn_device *device)
+{
+	int i;
+
+	if (device == NULL)
+		return;
+	for (i = 0; i < device->bound_count; i++)
+		device->driver->disconnect(device->bound[i]);
+	flush_scheduled_work();
+	qvn_usb_node_destroy(device->node);
+	kfree(device);
+}

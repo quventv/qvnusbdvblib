@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "directory.hpp"
+
+#include <qvnusbdvb/firmware.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <mutex>
+#include <system_error>
+#include <utility>
+
+namespace qvn {
+
+FirmwareDirectory::FirmwareDirectory(const Log& log, std::optional<std::filesystem::path> path) :
+    _log(&log),
+    _path(std::move(path))
+{
+}
+
+std::expected<std::vector<std::uint8_t>, FirmwareError> FirmwareDirectory::read(std::string_view name) const
+{
+    if (name.empty() || name == "." || name == ".." || name.find('/') != std::string_view::npos) {
+        _log->write(LogLevel::error, "'{}' is not a firmware file name", name);
+        return std::unexpected(FirmwareError::unusable);
+    }
+    if (!_path) {
+        _log->write(LogLevel::warn, "firmware '{}' is needed and no firmware folder was given", name);
+        return std::unexpected(FirmwareError::absent);
+    }
+    const std::filesystem::path file = *_path / name;
+    std::error_code failure;
+    const std::filesystem::file_status status = std::filesystem::status(file, failure);
+    if (status.type() == std::filesystem::file_type::not_found) {
+        _log->write(LogLevel::debug, "no firmware file {}", file.string());
+        return std::unexpected(FirmwareError::absent);
+    }
+    const std::uintmax_t size = std::filesystem::is_regular_file(status) ? std::filesystem::file_size(file, failure) : 0;
+    if (failure || size == 0 || size > largest_file) {
+        _log->write(LogLevel::error, "{} is not a usable firmware file", file.string());
+        return std::unexpected(FirmwareError::unusable);
+    }
+    std::vector<std::uint8_t> content(static_cast<std::size_t>(size));
+    std::ifstream stream(file, std::ios::binary);
+    stream.read(reinterpret_cast<char*>(content.data()), static_cast<std::streamsize>(content.size()));
+    if (!stream || std::cmp_not_equal(stream.gcount(), content.size())) {
+        _log->write(LogLevel::error, "{} cannot be read whole", file.string());
+        return std::unexpected(FirmwareError::unusable);
+    }
+    _log->write(LogLevel::info, "read {} byte(s) of firmware from {}", content.size(), file.string());
+    return content;
+}
+
+}  // namespace qvn
+
+namespace {
+
+const qvn::Log firmware_log(qvn::LogLevel::warn);
+std::mutex firmware_lock;
+// The kernel interface carries no context, so one folder serves the process.
+qvn::FirmwareDirectory firmware_directory(firmware_log, std::nullopt);
+
+}  // namespace
+
+extern "C" {
+
+void qvn_firmware_configure(const char* directory)
+{
+    const std::lock_guard lock(firmware_lock);
+    firmware_directory = qvn::FirmwareDirectory(
+        firmware_log, directory == nullptr ? std::nullopt : std::optional<std::filesystem::path>(directory));
+}
+
+qvn_firmware_result qvn_firmware_read(const char* name, std::uint8_t** data, std::size_t* size)
+{
+    const std::lock_guard lock(firmware_lock);
+    const auto content = firmware_directory.read(name);
+    if (!content) {
+        return content.error() == qvn::FirmwareError::absent ? QVN_FIRMWARE_ABSENT : QVN_FIRMWARE_UNUSABLE;
+    }
+    auto* copy = static_cast<std::uint8_t*>(std::malloc(content->size()));
+    if (copy == nullptr) {
+        return QVN_FIRMWARE_UNUSABLE;
+    }
+    std::ranges::copy(*content, copy);
+    *data = copy;
+    *size = content->size();
+    return QVN_FIRMWARE_OK;
+}
+
+}

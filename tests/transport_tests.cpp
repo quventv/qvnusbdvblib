@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/// @file
+/// The rules of UsbTransport, on a simulated device. One case per argument.
+
+#include "support/check.hpp"
+#include "support/simulated_transport.hpp"
+
+#include "usb/libusb_transport.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <numeric>
+#include <semaphore>
+#include <thread>
+#include <vector>
+
+using namespace std::chrono_literals;
+using qvn::Transfer;
+using qvn::testing::check;
+using qvn::testing::Peripheral;
+using qvn::testing::SimulatedTransport;
+
+namespace {
+
+const qvn::Log log_warnings(qvn::LogLevel::error);
+
+constexpr std::uint8_t stream_endpoint = 0x84;
+constexpr std::array<std::uint8_t, 8> read_setup{0xC0, 0, 0, 0, 0, 0, 8, 0};
+constexpr std::array<std::uint8_t, 8> write_setup{0x40, 0, 0, 0, 0, 0, 8, 0};
+
+/// Fills what it is asked for with a counter, unless told to stay silent or to answer short.
+class Counter final : public Peripheral {
+public:
+    std::atomic<bool> silent = false;
+    std::atomic<std::uint32_t> shortfall = 0;
+    std::vector<std::uint8_t> received;
+
+    std::optional<Answer> answer(const qvn_usb_request& request) override
+    {
+        if (silent) {
+            return std::nullopt;
+        }
+        const std::uint32_t length = request.length - std::min(request.length, shortfall.load());
+        const bool to_host = (request.type == QVN_USB_CONTROL ? request.setup[0] : request.endpoint) & 0x80;
+        if (!to_host) {
+            received.assign(request.buffer, request.buffer + request.length);
+        }
+        else {
+            std::iota(request.buffer, request.buffer + length, _next);
+            _next = static_cast<std::uint8_t>(_next + 1);
+        }
+        for (std::uint32_t index = 0; index < request.packet_count; ++index) {
+            request.packets[index].actual_length = index == 1 ? 0 : request.packets[index].length;
+            request.packets[index].status = index == 1 ? QVN_USB_OVERFLOW : QVN_USB_OK;
+        }
+        return Answer{QVN_USB_OK, length};
+    }
+
+private:
+    std::uint8_t _next = 1;
+};
+
+/// A bulk read of the stream endpoint.
+qvn_usb_request bulk_read(std::span<std::uint8_t> buffer)
+{
+    qvn_usb_request request{};
+    request.type = QVN_USB_BULK;
+    request.endpoint = stream_endpoint;
+    request.buffer = buffer.data();
+    request.length = static_cast<std::uint32_t>(buffer.size());
+    return request;
+}
+
+/// One bulk read that records how it ended.
+struct Read {
+    std::array<std::uint8_t, 64> buffer{};
+    std::shared_ptr<Transfer> transfer = std::make_shared<Transfer>();
+    std::atomic<int> completions = 0;
+    std::atomic<qvn_usb_status> status = QVN_USB_FAILED;
+    std::atomic<std::uint32_t> length = 0;
+
+    qvn_usb_status submit(qvn::UsbTransport& transport, std::chrono::milliseconds timeout = 0ms)
+    {
+        return transport.submit(transfer, bulk_read(buffer), timeout, [this](qvn_usb_status ended, std::uint32_t actual) {
+            status = ended;
+            length = actual;
+            ++completions;
+        });
+    }
+};
+
+/// Waits for a condition, at most two seconds.
+bool eventually(const std::function<bool()>& condition)
+{
+    const auto limit = std::chrono::steady_clock::now() + 2s;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() > limit) {
+            return false;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+    return true;
+}
+
+void control_round_trip()
+{
+    Counter device;
+    SimulatedTransport transport(log_warnings, device);
+    std::array<std::uint8_t, 8> data{};
+    std::uint32_t length = 0;
+    check(transport.control(read_setup, data, 100ms, length) == QVN_USB_OK && length == 8, "a read of eight bytes");
+    check(data[0] == 1 && data[7] == 8, "the bytes of the device");
+    std::array<std::uint8_t, 8> out{8, 7, 6, 5, 4, 3, 2, 1};
+    check(transport.control(write_setup, out, 100ms, length) == QVN_USB_OK, "a write");
+    check(device.received == std::vector<std::uint8_t>(out.begin(), out.end()), "the device to receive the bytes");
+}
+
+void short_read()
+{
+    Counter device;
+    device.shortfall = 5;
+    SimulatedTransport transport(log_warnings, device);
+    std::array<std::uint8_t, 8> data{};
+    std::uint32_t length = 0;
+    check(transport.control(read_setup, data, 100ms, length) == QVN_USB_OK && length == 3, "a short control read to succeed with three bytes");
+    Read read;
+    check(read.submit(transport) == QVN_USB_OK, "the bulk read to be accepted");
+    check(eventually([&] { return read.completions == 1; }), "one completion");
+    check(read.status == QVN_USB_OK && read.length == 59, "a short bulk read to report its length");
+}
+
+void silent_control_times_out()
+{
+    Counter device;
+    device.silent = true;
+    SimulatedTransport transport(log_warnings, device);
+    std::array<std::uint8_t, 8> data{};
+    std::uint32_t length = 7;
+    const auto started = std::chrono::steady_clock::now();
+    check(transport.control(read_setup, data, 60ms, length) == QVN_USB_TIMED_OUT && length == 0, "a time out with no bytes");
+    check(std::chrono::steady_clock::now() - started >= 60ms, "the whole time limit to pass");
+}
+
+void completions_on_their_own_thread()
+{
+    Counter device;
+    SimulatedTransport transport(log_warnings, device);
+    std::atomic<int> running = 0;
+    std::atomic<int> overlaps = 0;
+    std::atomic<int> done = 0;
+    std::atomic<bool> own_thread = true;
+    const auto submitter = std::this_thread::get_id();
+    std::array<std::array<std::uint8_t, 16>, 16> buffers{};
+    std::vector<std::shared_ptr<Transfer>> transfers;
+    for (auto& buffer : buffers) {
+        transfers.push_back(std::make_shared<Transfer>());
+        check(transport.submit(transfers.back(), bulk_read(buffer), 0ms, [&](qvn_usb_status, std::uint32_t) {
+            overlaps += running++ != 0;
+            own_thread = own_thread && transport.on_completion_thread() && std::this_thread::get_id() != submitter;
+            std::this_thread::sleep_for(1ms);
+            --running;
+            ++done;
+        }) == QVN_USB_OK, "every submission to be accepted");
+    }
+    check(eventually([&] { return done == 16; }), "sixteen completions");
+    check(overlaps == 0 && own_thread, "completions one at a time on the completion thread");
+    check(!transport.on_completion_thread(), "the submitter not to be taken for it");
+}
+
+void resubmission_keeps_order()
+{
+    Counter device;
+    SimulatedTransport transport(log_warnings, device);
+    std::array<std::uint8_t, 4> buffer{};
+    const auto transfer = std::make_shared<Transfer>();
+    std::vector<int> seen;
+    std::atomic<bool> finished = false;
+    std::function<void(qvn_usb_status, std::uint32_t)> completion = [&](qvn_usb_status status, std::uint32_t) {
+        check(status == QVN_USB_OK, "each round to succeed");
+        seen.push_back(buffer[0]);
+        if (seen.size() == 50) {
+            finished = true;
+            return;
+        }
+        check(transport.submit(transfer, bulk_read(buffer), 0ms, completion) == QVN_USB_OK, "a completion to submit again");
+    };
+    check(transport.submit(transfer, bulk_read(buffer), 0ms, completion) == QVN_USB_OK, "the first submission");
+    check(eventually([&] { return finished.load(); }), "fifty rounds");
+    transport.kill(transfer);
+    std::vector<int> expected(50);
+    std::iota(expected.begin(), expected.end(), 1);
+    check(seen == expected, "the rounds in order");
+}
+
+void blocking_calls_refused_in_completion()
+{
+    // Declared first, so that it outlives the completion thread that releases it.
+    std::binary_semaphore done(0);
+    Counter device;
+    SimulatedTransport transport(log_warnings, device);
+    Read other;
+    std::array<std::uint8_t, 4> buffer{};
+    const auto transfer = std::make_shared<Transfer>();
+    check(transport.submit(transfer, bulk_read(buffer), 0ms, [&](qvn_usb_status, std::uint32_t) {
+        std::array<std::uint8_t, 8> data{};
+        std::uint32_t length = 0;
+        check(transport.control(read_setup, data, 100ms, length) == QVN_USB_REFUSED, "a control transfer to be refused");
+        check(transport.set_interface(0, 1) == QVN_USB_REFUSED, "set_interface to be refused");
+        check(transport.clear_halt(stream_endpoint) == QVN_USB_REFUSED, "clear_halt to be refused");
+        // Waiting here for a completion would never end.
+        check(other.submit(transport) == QVN_USB_OK, "a submission to be allowed");
+        transport.kill(other.transfer);
+        done.release();
+    }) == QVN_USB_OK, "the submission");
+    check(done.try_acquire_for(2s), "the completion to return");
+    check(eventually([&] { return other.completions == 1; }), "the transfer killed from a completion to end");
+}
+
+void kill_waits_for_the_completion()
+{
+    Counter device;
+    device.silent = true;
+    SimulatedTransport transport(log_warnings, device);
+    Read read;
+    check(read.submit(transport) == QVN_USB_OK, "the submission");
+    std::this_thread::sleep_for(50ms);
+    check(read.completions == 0, "a silent device to keep the transfer waiting");
+    transport.kill(read.transfer);
+    check(read.completions == 1 && read.status == QVN_USB_CANCELLED, "the completion to have run when kill returns");
+    transport.kill(read.transfer);
+    check(read.completions == 1, "a second kill to do nothing");
+    check(read.submit(transport) == QVN_USB_OK, "a killed transfer to be usable again");
+    transport.kill(read.transfer);
+}
+
+void kill_stops_a_resubmitting_transfer()
+{
+    Counter device;
+    SimulatedTransport transport(log_warnings, device);
+    std::array<std::uint8_t, 4> buffer{};
+    for (int round = 0; round < 25; ++round) {
+        const auto transfer = std::make_shared<Transfer>();
+        std::atomic<int> completions = 0;
+        std::function<void(qvn_usb_status, std::uint32_t)> completion = [&](qvn_usb_status status, std::uint32_t) {
+            ++completions;
+            if (status == QVN_USB_OK) {
+                // Refused once a kill is waiting, which ends the chain.
+                static_cast<void>(transport.submit(transfer, bulk_read(buffer), 0ms, completion));
+            }
+        };
+        check(transport.submit(transfer, bulk_read(buffer), 0ms, completion) == QVN_USB_OK, "the submission");
+        std::this_thread::sleep_for(std::chrono::microseconds(137 * round));
+        transport.kill(transfer);
+        const int at_return = completions;
+        std::this_thread::sleep_for(5ms);
+        check(completions == at_return, "no completion after kill returned");
+    }
+}
+
+void busy_transfer()
+{
+    Counter device;
+    device.silent = true;
+    SimulatedTransport transport(log_warnings, device);
+    Read read;
+    check(read.submit(transport) == QVN_USB_OK, "the first submission");
+    check(read.submit(transport) == QVN_USB_BUSY, "the second to be refused as busy");
+    transport.kill(read.transfer);
+    check(read.completions == 1, "one completion for the one accepted");
+}
+
+void endpoint_stall()
+{
+    Counter device;
+    SimulatedTransport transport(log_warnings, device);
+    transport.stall(stream_endpoint);
+    Read read;
+    check(read.submit(transport) == QVN_USB_OK && eventually([&] { return read.completions == 1; }), "a completion");
+    check(read.status == QVN_USB_STALLED, "a stall");
+    check(read.submit(transport) == QVN_USB_OK && eventually([&] { return read.completions == 2; }), "another completion");
+    check(read.status == QVN_USB_STALLED, "the halt to stay until cleared");
+    check(transport.clear_halt(stream_endpoint) == QVN_USB_OK, "the halt to clear");
+    check(read.submit(transport) == QVN_USB_OK && eventually([&] { return read.completions == 3; }), "a third completion");
+    check(read.status == QVN_USB_OK, "data after the halt is cleared");
+}
+
+void removal_and_return()
+{
+    Counter device;
+    device.silent = true;
+    auto transport = std::make_unique<SimulatedTransport>(log_warnings, device);
+    std::array<Read, 5> reads;
+    for (Read& read : reads) {
+        check(read.submit(*transport) == QVN_USB_OK, "the submissions");
+    }
+    std::array<std::uint8_t, 8> data{};
+    std::uint32_t length = 0;
+    qvn_usb_status control = QVN_USB_OK;
+    {
+        const std::jthread waiting([&] { control = transport->control(read_setup, data, 0ms, length); });
+        std::this_thread::sleep_for(20ms);
+        transport->unplug();
+    }
+    check(control == QVN_USB_DISCONNECTED, "a control transfer waiting without a limit to end");
+    check(eventually([&] { return std::ranges::all_of(reads, [](const Read& read) { return read.completions == 1; }); }), "every completion");
+    check(std::ranges::all_of(reads, [](const Read& read) { return read.status == QVN_USB_DISCONNECTED; }), "all to say the device is gone");
+    check(reads[0].submit(*transport) == QVN_USB_DISCONNECTED, "no further submission");
+    check(transport->clear_halt(stream_endpoint) == QVN_USB_DISCONNECTED && transport->set_interface(0, 1) == QVN_USB_DISCONNECTED, "no further request");
+    transport.reset();
+
+    device.silent = false;
+    SimulatedTransport returned(log_warnings, device);
+    check(reads[0].submit(returned) == QVN_USB_OK && eventually([&] { return reads[0].completions == 2; }), "the device that came back to answer");
+    check(reads[0].status == QVN_USB_OK, "with data");
+}
+
+void destruction_with_transfers_under_way()
+{
+    Counter device;
+    device.silent = true;
+    std::array<Read, 8> reads;
+    {
+        SimulatedTransport transport(log_warnings, device);
+        for (Read& read : reads) {
+            check(read.submit(transport) == QVN_USB_OK, "the submissions");
+        }
+    }
+    check(std::ranges::all_of(reads, [](const Read& read) { return read.completions == 1 && read.status == QVN_USB_CANCELLED; }),
+          "every completion before the destructor returns");
+}
+
+void released_inside_its_completion()
+{
+    // Declared first, so that it outlives the completion thread that releases it.
+    std::binary_semaphore done(0);
+    Counter device;
+    SimulatedTransport transport(log_warnings, device);
+    std::array<std::uint8_t, 4> buffer{};
+    auto transfer = std::make_shared<Transfer>();
+    const std::weak_ptr<Transfer> watch = transfer;
+    check(transport.submit(transfer, bulk_read(buffer), 0ms, [&](qvn_usb_status, std::uint32_t) {
+        transfer.reset();
+        done.release();
+    }) == QVN_USB_OK, "the submission");
+    check(done.try_acquire_for(2s), "the completion");
+    check(eventually([&] { return watch.expired(); }), "the transport to let the transfer go");
+}
+
+void isochronous_packets()
+{
+    // Declared first, so that it outlives the completion thread that releases it.
+    std::binary_semaphore done(0);
+    Counter device;
+    SimulatedTransport transport(log_warnings, device);
+    std::array<std::uint8_t, 3 * 188> buffer{};
+    std::array<qvn_usb_iso_packet, 3> packets{{{0, 188, 0, QVN_USB_FAILED}, {188, 188, 0, QVN_USB_FAILED}, {376, 188, 0, QVN_USB_FAILED}}};
+    qvn_usb_request request = bulk_read(buffer);
+    request.type = QVN_USB_ISOCHRONOUS;
+    request.packets = packets.data();
+    request.packet_count = 3;
+    const auto transfer = std::make_shared<Transfer>();
+    check(transport.submit(transfer, request, 0ms, [&](qvn_usb_status, std::uint32_t) { done.release(); }) == QVN_USB_OK, "the submission");
+    check(done.try_acquire_for(2s), "the completion");
+    check(packets[0].status == QVN_USB_OK && packets[0].actual_length == 188, "the first packet whole");
+    check(packets[1].status == QVN_USB_OVERFLOW && packets[1].actual_length == 0, "the second with its own failure");
+}
+
+void many_threads()
+{
+    Counter device;
+    SimulatedTransport transport(log_warnings, device);
+    std::vector<std::jthread> threads;
+    for (int thread = 0; thread < 4; ++thread) {
+        threads.emplace_back([&, thread] {
+            Read read;
+            std::array<std::uint8_t, 8> data{};
+            std::uint32_t length = 0;
+            for (int round = 0; round < 100; ++round) {
+                const qvn_usb_status submitted = read.submit(transport);
+                check(submitted == QVN_USB_OK, "every submission after a kill to be accepted");
+                if ((round + thread) % 2 == 0) {
+                    check(transport.control(read_setup, data, 1000ms, length) == QVN_USB_OK, "control transfers to run beside");
+                }
+                transport.kill(read.transfer);
+                check(read.completions == round + 1, "exactly one completion per submission");
+            }
+        });
+    }
+}
+
+/// All that can be shown of the libusb transport without a device.
+void libusb_refuses_an_absent_device()
+{
+    // No bus carries 255 devices, so nothing sits at this place.
+    const auto opened = qvn::LibusbTransport::open(log_warnings, 255, 255, 0);
+    check(!opened && !opened.error().empty(), "a refusal that says why");
+}
+
+}  // namespace
+
+int main(int argc, char* argv[])
+{
+    return qvn::testing::run_case(argc, argv, {
+        {"control_round_trip", control_round_trip},
+        {"short_read", short_read},
+        {"silent_control_times_out", silent_control_times_out},
+        {"completions_on_their_own_thread", completions_on_their_own_thread},
+        {"resubmission_keeps_order", resubmission_keeps_order},
+        {"blocking_calls_refused_in_completion", blocking_calls_refused_in_completion},
+        {"kill_waits_for_the_completion", kill_waits_for_the_completion},
+        {"kill_stops_a_resubmitting_transfer", kill_stops_a_resubmitting_transfer},
+        {"busy_transfer", busy_transfer},
+        {"endpoint_stall", endpoint_stall},
+        {"removal_and_return", removal_and_return},
+        {"destruction_with_transfers_under_way", destruction_with_transfers_under_way},
+        {"released_inside_its_completion", released_inside_its_completion},
+        {"isochronous_packets", isochronous_packets},
+        {"many_threads", many_threads},
+        {"libusb_refuses_an_absent_device", libusb_refuses_an_absent_device},
+    });
+}

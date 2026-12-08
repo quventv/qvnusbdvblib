@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Checks upstream sources out at fixed commits under the build folder.
+
+find_package(Git REQUIRED)
+
+# Runs git in a folder and stops the configuration when it fails.
+function(qvn_git directory)
+    execute_process(COMMAND ${GIT_EXECUTABLE} -C ${directory} ${ARGN} RESULT_VARIABLE status)
+    if(NOT status EQUAL 0)
+        message(FATAL_ERROR "git ${ARGN} failed in ${directory} with ${status}")
+    endif()
+endfunction()
+
+# qvn_pinned_source(<name> <url> <commit> [PATCH <file>] [SPARSE <folder>...])
+# The checkout is kept until the commit or the patch changes.
+function(qvn_pinned_source name url commit)
+    cmake_parse_arguments(PARSE_ARGV 3 arg "" "PATCH" "SPARSE")
+    set(directory "${CMAKE_BINARY_DIR}/upstream/${name}")
+    set(stamp "${directory}.stamp")
+    set(key "${commit}")
+    if(arg_PATCH)
+        file(SHA256 "${arg_PATCH}" patch_hash)
+        string(APPEND key "-${patch_hash}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${arg_PATCH}")
+    endif()
+    if(EXISTS "${stamp}")
+        file(READ "${stamp}" done)
+        if(done STREQUAL key)
+            return()
+        endif()
+    endif()
+
+    message(STATUS "Fetching ${name} at ${commit}")
+    file(REMOVE_RECURSE "${directory}" "${stamp}")
+    file(MAKE_DIRECTORY "${directory}")
+    qvn_git("${directory}" init -q)
+    qvn_git("${directory}" remote add origin "${url}")
+    if(arg_SPARSE)
+        qvn_git("${directory}" sparse-checkout set ${arg_SPARSE})
+    endif()
+    qvn_git("${directory}" fetch -q --depth 1 --filter=blob:none origin ${commit})
+    qvn_git("${directory}" -c advice.detachedHead=false checkout -q FETCH_HEAD)
+    if(arg_PATCH)
+        qvn_git("${directory}" apply "${arg_PATCH}")
+    endif()
+    file(WRITE "${stamp}" "${key}")
+endfunction()

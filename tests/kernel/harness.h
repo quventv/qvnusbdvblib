@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/**
+ * @file
+ * The register, I2C and streaming code of em28xx, run over a transport without its probe function.
+ * Results are the errno values of the hosted drivers; qvn_harness_errno names them.
+ */
+
+#ifndef QVN_TESTS_HARNESS_H
+#define QVN_TESTS_HARNESS_H
+
+#include <qvnusbdvb/kernel.h>
+#include <qvnusbdvb/usb.h>
+
+#include "solohd_chips.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** An em28xx device over a transport. */
+struct qvn_harness;
+
+/** What the streaming URBs delivered. */
+struct qvn_stream_counts {
+	/** Completions seen. */
+	uint64_t completions;
+	/** Bytes received. */
+	uint64_t bytes;
+	/** Completions with a status other than zero. */
+	uint64_t errors;
+	/** Transfers whose data does not start with a sync byte. */
+	uint64_t misaligned;
+	/** The status of the last failed completion. */
+	int last_error;
+};
+
+/**
+ * @param transport The device, which must outlive the harness.
+ * @param bulk Non-zero to stream with bulk URBs, zero for isochronous ones.
+ * @return The harness, or NULL when memory runs out.
+ */
+struct qvn_harness *qvn_harness_open(struct qvn_usb_transport *transport, int bulk);
+
+/** @param harness The harness, with streaming stopped. */
+void qvn_harness_close(struct qvn_harness *harness);
+
+/** @return The value of a bridge register through em28xx_read_reg, or a negative errno. */
+int qvn_harness_read_register(struct qvn_harness *harness, uint16_t reg);
+
+/** @return What em28xx_write_reg answers: the bytes written, or a negative errno. */
+int qvn_harness_write_register(struct qvn_harness *harness, uint16_t reg, uint8_t value);
+
+/** @return What usb_control_msg answers to a vendor read. */
+int qvn_harness_control_read(struct qvn_harness *harness, uint8_t request, uint16_t index, uint8_t *data,
+    uint16_t length, uint32_t timeout_ms);
+
+/**
+ * Makes a vendor read while holding the lock spin_lock maps to, twice nested, as a driver does when it
+ * reads a register under its own lock. The completions of a running stream need that lock too.
+ *
+ * @return What usb_control_msg answers.
+ */
+int qvn_harness_control_read_locked(struct qvn_harness *harness, uint8_t *data, uint16_t length);
+
+/** Reads with a control URB and waits for its completion. @return The URB status. */
+int qvn_harness_control_urb(struct qvn_harness *harness, uint16_t reg, uint8_t *data, uint16_t length, uint32_t *actual);
+
+/** Starts streaming with em28xx_alloc_urbs and em28xx_init_usb_xfer. @return Zero or a negative errno. */
+int qvn_harness_start_stream(struct qvn_harness *harness);
+
+/** Stops streaming with em28xx_uninit_usb_xfer. */
+void qvn_harness_stop_stream(struct qvn_harness *harness);
+
+/** @param counts Receives what the stream delivered so far. */
+void qvn_harness_stream_counts(struct qvn_harness *harness, struct qvn_stream_counts *counts);
+
+/** @return Zero or a negative errno from usb_clear_halt on the stream endpoint. */
+int qvn_harness_clear_stream_halt(struct qvn_harness *harness);
+
+/**
+ * Registers the bridge's I2C bus, probes the demodulator and tuner through it and initialises the
+ * demodulator, which downloads its firmware.
+ *
+ * @param harness The harness.
+ * @param init_result Receives what the initialisation answered, when the demodulator attached.
+ * @return How far the attachment got.
+ */
+enum qvn_attach qvn_harness_attach_chips(struct qvn_harness *harness, int *init_result);
+
+/** @return The name of an errno value of the hosted drivers, "0" for success, or "?". */
+const char *qvn_harness_errno(int error);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

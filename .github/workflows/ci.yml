@@ -1,0 +1,64 @@
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+env:
+  LIBUSB_VERSION: 1.0.30
+  LIBUSB_SHA256: fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
+
+jobs:
+  linux:
+    name: Transport on Linux (${{ matrix.sanitize }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitize: ["thread", "address,undefined"]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Keep libusb between runs
+        id: libusb
+        uses: actions/cache@v6
+        with:
+          path: ~/libusb
+          key: libusb-${{ env.LIBUSB_VERSION }}-ubuntu-26.04
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config libudev-dev
+      - name: Build libusb
+        if: steps.libusb.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o libusb.tar.bz2 "https://github.com/libusb/libusb/releases/download/v${LIBUSB_VERSION}/libusb-${LIBUSB_VERSION}.tar.bz2"
+          echo "${LIBUSB_SHA256}  libusb.tar.bz2" | sha256sum --check
+          tar -xjf libusb.tar.bz2
+          cd "libusb-${LIBUSB_VERSION}"
+          ./configure --prefix="$HOME/libusb"
+          make -j"$(nproc)" install
+      - name: Build and test
+        env:
+          PKG_CONFIG_PATH: /home/runner/libusb/lib/pkgconfig
+          LD_LIBRARY_PATH: /home/runner/libusb/lib
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          cmake -S . -B build -G Ninja -DQVN_SANITIZE=${{ matrix.sanitize }}
+          cmake --build build
+          ctest --test-dir build --output-on-failure --repeat until-fail:5
+
+  macos:
+    name: Drivers on macOS (address,undefined)
+    # By hand only while hosted macOS arm64 runners are often not assigned, which fails the whole run.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build tools
+        run: brew install ninja pkgconf libusb
+      - name: Build and test
+        run: |
+          cmake -S . -B build -G Ninja -DQVN_SANITIZE=address,undefined
+          cmake --build build
+          ctest --test-dir build --output-on-failure
