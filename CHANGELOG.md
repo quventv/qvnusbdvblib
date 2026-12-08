@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to qvnusbdvb are documented in this file. Versions follow Semantic Versioning. The bridge protocol keeps its own version number.
+
+## [0.1.0] - 2026-12-08
+
+### Added
+- Run the Linux 7.3.8 drivers of DVB USB tuners on macOS without a kernel extension; `cx231xx` is not included.
+- Serve one tuner on a local socket with bridge protocol 2, which reports its name and delivery systems, tunes DVB-T and DVB-T2, reads signal strength and noise ratio and delivers the transport stream.
+- List with `probe` the attached tuners a driver claims.
+- Detect the removal of a tuner, also while it is idle, and start one that loads its firmware and appears again.
+- Build a distribution for macOS 14 and later with libusb linked into the program, beside its licence notices and corresponding source.
+
+### Notes
+- Reception has been tried on hardware with the Hauppauge WinTV-soloHD in DVB-T. Other tuners, DVB-T2 on air and the removal of a tuner have not been tried on hardware.

@@ -21,8 +21,8 @@ constexpr UsbDevice warm{.vendor = 0x05d8, .product = 0x810a, .bus = 1, .address
 
 /// A bus that lists what the case scripts, one list for each pause that has passed.
 struct ScriptedBus {
-    std::vector<std::vector<UsbDevice>> listings;
-    std::vector<std::uint8_t> opened;
+    std::vector<std::vector<UsbDevice>> listings = {};
+    std::vector<std::uint8_t> opened = {};
     int pauses = 0;
 
     std::expected<std::uint8_t, std::string> start(std::span<const UsbDevice> attached, std::uint8_t usable)
