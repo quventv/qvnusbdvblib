@@ -2,6 +2,12 @@
 
 All notable changes to qvnusbdvb are documented in this file. Versions follow Semantic Versioning. The bridge protocol keeps its own version number.
 
+## [0.1.1] - 2026-12-08
+
+### Changed
+- Document that pulling out the WinTV-soloHD, idle and during reception, was reported as a removal on hardware.
+- Document that a removal ends the program only when it is run with `--child`.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added
@@ -12,4 +18,4 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 - Build a distribution for macOS 14 and later with libusb linked into the program, beside its licence notices and corresponding source.
 
 ### Notes
-- Reception has been tried on hardware with the Hauppauge WinTV-soloHD in DVB-T. Its removal, idle and during reception, was tried after the release. Other tuners and DVB-T2 on air have not been tried on hardware.
+- Reception has been tried on hardware with the Hauppauge WinTV-soloHD in DVB-T. Other tuners, DVB-T2 on air and the removal of a tuner have not been tried on hardware.
