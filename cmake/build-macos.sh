@@ -3,14 +3,17 @@
 #
 # bash cmake/build-macos.sh <source revision> <empty work folder>
 #
-# The output is <work folder>/driver. MACOSX_DEPLOYMENT_TARGET is the oldest system claimed; it cannot be older
-# than what the libusb of the builder requires. The program is left for the packager that ships it to sign.
+# The output is <work folder>/driver. MACOSX_DEPLOYMENT_TARGET is the oldest system claimed; libusb is built here
+# for it. The program is left for the packager that ships it to sign.
 set -euo pipefail
 
 revision=${1:?Expected full source revision}
 work=${2:?Expected an empty work folder}
 root=$(cd "$(dirname "$0")/.." && pwd)
-export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-26.0}
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
+# A package manager's copy of libusb claims the builder's own system.
+libusb=1.0.30
+libusb_sha256=fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
 
 [[ "$(git -C "$root" rev-parse HEAD)" == "$revision" ]]
 [[ -z "$(git -C "$root" status --porcelain)" ]]
@@ -18,16 +21,25 @@ mkdir -p "$work"
 [[ -z "$(ls -A "$work")" ]]
 work=$(cd "$work" && pwd)
 
+mkdir -p "$work/source/upstream" "$work/libusb"
+archive="$work/source/upstream/libusb-$libusb.tar.bz2"
+curl -fsSL -o "$archive" "https://github.com/libusb/libusb/releases/download/v$libusb/libusb-$libusb.tar.bz2"
+echo "$libusb_sha256  $archive" | shasum -a 256 -c -
+tar -xjf "$archive" -C "$work/libusb"
+(cd "$work/libusb/libusb-$libusb" && ./configure --prefix="$work/libusb/prefix" --disable-shared --enable-static \
+    && make -j"$(sysctl -n hw.ncpu)" && make install) > "$work/libusb.log" 2>&1
+export PKG_CONFIG_PATH="$work/libusb/prefix/lib/pkgconfig"
+
 cmake -S "$root" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DQVN_STATIC_LIBUSB=ON
 cmake --build "$work/build" 2>&1 | tee "$work/build.log"
 if grep -q "was built for newer 'macOS' version" "$work/build.log"; then
-    echo "libusb was built for a newer system than the program claims" >&2
+    echo "A part of the program was built for a newer system than it claims" >&2
     exit 1
 fi
 ctest --test-dir "$work/build" --output-on-failure --timeout 90 -j 4
 
 driver="$work/driver"
-mkdir -p "$driver" "$work/source/qvnusbdvb" "$work/source/upstream"
+mkdir -p "$driver" "$work/source/qvnusbdvb"
 cp "$work/build/qvnusbdvb" "$driver/qvnusbdvb"
 strip -x "$driver/qvnusbdvb"
 cp "$root/LICENSE" "$driver/LICENSE"
@@ -43,9 +55,6 @@ fi
 git -C "$root" archive "$revision" | tar -x -C "$work/source/qvnusbdvb"
 cp -R "$work/build/upstream/media_tree" "$work/build/upstream/webcamd" "$work/source/upstream/"
 rm -rf "$work/source/upstream/media_tree/.git" "$work/source/upstream/webcamd/.git"
-libusb=$(pkg-config --modversion libusb-1.0)
-curl -fsSL -o "$work/source/upstream/libusb-$libusb.tar.bz2" \
-    "https://github.com/libusb/libusb/releases/download/v$libusb/libusb-$libusb.tar.bz2"
-tar -xjOf "$work/source/upstream/libusb-$libusb.tar.bz2" "libusb-$libusb/COPYING" > "$driver/libusb-COPYING"
+cp "$work/libusb/libusb-$libusb/COPYING" "$driver/libusb-COPYING"
 tar -czf "$driver/qvnusbdvb-source.tar.gz" -C "$work/source" qvnusbdvb upstream
 "$driver/qvnusbdvb" probe
