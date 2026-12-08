@@ -159,8 +159,10 @@ DVB-T multiplexes. The firmware files came from LibreELEC/dvb-firmware and staye
 | A whole band scan by [qvntuner](https://github.com/quventv/qvntunerlib) over the bridge | 205 services on 10 DVB-T multiplexes between 546 and 690 MHz; 36 frequencies asked in about 7 minutes, an empty one costing a lock wait for each standard |
 | Signal measures | -58 to -60 dBm with a carrier to noise ratio of 30 dB on a strong multiplex and 24 dB on another; a channel that does not lock states a strength and no ratio |
 | Status read straight after a tune | refused with `-EIO` while the tune is still configuring the demodulator, then answered; reported only if it lasts |
+| Stick pulled out while idle | noticed through the system's removal notice; the state becomes `removed` and the program ends with status 0 |
+| Stick pulled out during reception | after 18 MB of stream the state becomes `removed`, the stream connection ends and the program ends with status 0 |
 
-Not tried: removal during capture, a DVB-T2 multiplex (none is on air here), a long capture, and a
+Not tried: a DVB-T2 multiplex (none is on air here), a long capture, and a
 Mac without the hub.
 
 ## What to read from Linux with another unit
