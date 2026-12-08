@@ -15,7 +15,7 @@
 qvnusbdvb runs the Linux drivers of USB TV tuners as an ordinary program over libusb, for computers whose system has no driver for them. macOS comes first. The repository is `qvnusbdvblib` and the program it builds is `qvnusbdvb`. The transport stream reaches [qvntuner](https://github.com/quventv/qvntunerlib) through a local socket.
 
 > [!IMPORTANT]
-> Early work. The program hosts the DVB USB drivers of Linux 7.3.8, but only one stick has been tried on hardware: the Hauppauge WinTV-soloHD (`2040:8268`), which probes, tunes and delivers a DVB-T stream on Apple silicon ([measurements](docs/macos-feasibility.md#on-the-hardware)). Pulling that stick out, idle and during reception, ends the program as documented. DVB-T2 reception has not been tried.
+> Early work. The program hosts the DVB USB drivers of Linux 7.3.8, but only one stick has been tried on hardware: the Hauppauge WinTV-soloHD (`2040:8268`), which probes, tunes and delivers a DVB-T stream on Apple silicon ([measurements](docs/macos-feasibility.md#on-the-hardware)). Pulling that stick out, idle and during reception, is reported as a removal and ends a run started with `--child`. DVB-T2 reception has not been tried.
 
 ## Building
 
