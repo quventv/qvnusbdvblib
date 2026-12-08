@@ -19,6 +19,7 @@ qvnusbdvb serve --socket <path> [--firmware <folder>] [--log trace|debug|info|wa
 | Access | the socket file is created with mode `0600` |
 | Readiness | `serving <tuner> on <path>` is written to standard output once the socket listens |
 | Leftover socket | replaced when nobody listens on it; any other file at the path is refused |
+| Lock | `<path>.lock`, held while a server lives and left behind; a second server on the same path is refused |
 | End | `SIGINT` or `SIGTERM`; the socket file is removed |
 | Exit status | 0 ended on request, 2 command line, USB or socket failure, 4 no supported tuner, 5 tuner unusable |
 

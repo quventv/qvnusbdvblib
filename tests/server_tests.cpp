@@ -10,10 +10,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -488,9 +490,53 @@ void socket_files()
     ::close(stale);
     check(listen(folder.socket()).has_value(), "the stale socket to be replaced");
 
+    // A living server that is not accepting: macOS refuses a connection to a full backlog as to a dead one.
+    {
+        const auto living = listen(folder.socket());
+        check(living.has_value(), "a server over the leftover");
+        // Connections that never wait: Linux blocks a connection to a full backlog, macOS refuses it.
+        sockaddr_un target{};
+        target.sun_family = AF_UNIX;
+        std::memcpy(target.sun_path, path.data(), path.size());
+        std::vector<int> waiting;
+        for (int index = 0; index < 64; ++index) {
+            const int client = ::socket(AF_UNIX, SOCK_STREAM, 0);
+            check(client >= 0 && ::fcntl(client, F_SETFL, O_NONBLOCK) == 0, "a connection that does not wait");
+            waiting.push_back(client);
+            if (::connect(client, reinterpret_cast<const sockaddr*>(&target), sizeof(target)) != 0) {
+                break;
+            }
+        }
+        check(!listen(folder.socket()), "a server whose backlog is full to keep its path");
+        check(std::filesystem::exists(folder.socket()), "and its socket to stay");
+        for (const int client : waiting) {
+            ::close(client);
+        }
+    }
+    check(listen(folder.socket()).has_value(), "the path to be free again once that server is gone");
+
     check(!listen(folder.socket().parent_path() / std::string(200, 'x')), "a path too long for a socket to be refused");
     check(!listen(""), "an empty path to be refused");
     check(!listen("/nowhere/at/all.sock"), "a folder that does not exist to be reported");
+}
+
+void a_run_that_cannot_wait()
+{
+    const Folder folder;
+    ScriptedTuner tuner;
+    auto server = Server::listen(quiet, tuner, ServerOptions{.socket = folder.socket()});
+    check(server.has_value(), "a server");
+    if (!server) {
+        return;
+    }
+    rlimit before{};
+    check(::getrlimit(RLIMIT_NOFILE, &before) == 0, "the descriptor limit");
+    // The system refuses to wait on more descriptors than the process may hold.
+    const rlimit none{0, before.rlim_max};
+    check(::setrlimit(RLIMIT_NOFILE, &none) == 0, "no descriptor allowed");
+    const bool ended_on_request = (*server)->run(std::stop_token{});
+    check(::setrlimit(RLIMIT_NOFILE, &before) == 0, "the limit restored");
+    check(!ended_on_request, "a run that cannot go on to say so instead of returning as asked");
 }
 
 }  // namespace
@@ -513,5 +559,6 @@ int main(int argc, char* argv[])
         {"client_that_leaves", client_that_leaves},
         {"silent_connections", silent_connections},
         {"socket_files", socket_files},
+        {"a_run_that_cannot_wait", a_run_that_cannot_wait},
     });
 }

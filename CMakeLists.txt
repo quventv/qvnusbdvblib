@@ -66,12 +66,13 @@ if(BUILD_TESTING)
         endpoint_stall removal_and_return destruction_with_transfers_under_way released_inside_its_completion
         isochronous_packets many_threads libusb_refuses_an_absent_device)
     qvn_cases(firmware qvnusbdvb_firmware_tests
-        reads_a_file refuses_names_with_folders refuses_unusable_files absent_files_and_folders)
+        reads_a_file refuses_names_with_folders refuses_unusable_files absent_files_and_folders
+        the_loader_follows_the_log_level)
     qvn_cases(server qvnusbdvb_server_tests
         openings refused_requests refused_tunes oversized_message tune_lock_and_stream no_signal_then_lock_then_loss
         tuner_that_does_not_start removal reading_that_fails
         passing_and_lasting_status_faults slow_stream_client
-        stream_close_reasons client_that_leaves silent_connections socket_files)
+        stream_close_reasons client_that_leaves silent_connections socket_files a_run_that_cannot_wait)
 endif()
 
 if(NOT APPLE)

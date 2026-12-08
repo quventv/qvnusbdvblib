@@ -11,6 +11,7 @@
 #include <optional>
 #include <poll.h>
 #include <string_view>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -59,6 +60,25 @@ bool set_non_blocking(int descriptor) noexcept
     const int flags = ::fcntl(descriptor, F_GETFL, 0);
     return flags >= 0 && ::fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0;
 }
+
+/// A descriptor closed with its scope unless taken.
+class Held final {
+public:
+    explicit Held(int descriptor) noexcept : _descriptor(descriptor) {}
+    Held(const Held&) = delete;
+    Held& operator=(const Held&) = delete;
+    ~Held()
+    {
+        if (_descriptor >= 0) {
+            ::close(_descriptor);
+        }
+    }
+    [[nodiscard]] int get() const noexcept { return _descriptor; }
+    [[nodiscard]] int take() noexcept { return std::exchange(_descriptor, -1); }
+
+private:
+    int _descriptor;
+};
 
 /// @return A tune request from a message, or the name of the field that is wrong.
 std::expected<TuneRequest, std::string> tune_request(const Json& message)
@@ -221,6 +241,17 @@ std::expected<std::unique_ptr<Server>, std::string> Server::listen(const Log& lo
     std::memcpy(address.sun_path, path.data(), path.size());
     const auto* const generic = reinterpret_cast<const sockaddr*>(&address);
 
+    // The file stays once made: removing it would let two servers lock two files of one name.
+    const std::string lock_path = path + ".lock";
+    Held lock(::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (lock.get() < 0) {
+        return std::unexpected("cannot listen on " + path + ": " + last_error());
+    }
+    if (::flock(lock.get(), LOCK_EX | LOCK_NB) != 0) {
+        return std::unexpected(errno == EWOULDBLOCK ? "another server is listening on " + path
+                                                    : "cannot lock " + lock_path + ": " + last_error());
+    }
+
     struct stat existing{};
     if (::lstat(path.c_str(), &existing) == 0) {
         if (!S_ISSOCK(existing.st_mode)) {
@@ -262,14 +293,15 @@ std::expected<std::unique_ptr<Server>, std::string> Server::listen(const Log& lo
         return std::unexpected("cannot listen on " + path + ": " + reason);
     }
     log.write(LogLevel::info, "listening on {}", path);
-    return std::unique_ptr<Server>(new Server(log, tuner, std::move(options), listener));
+    return std::unique_ptr<Server>(new Server(log, tuner, std::move(options), listener, lock.take()));
 }
 
-Server::Server(const Log& log, Tuner& tuner, ServerOptions options, int listener) :
+Server::Server(const Log& log, Tuner& tuner, ServerOptions options, int listener, int lock) :
     _log(log),
     _tuner(tuner),
     _options(std::move(options)),
     _listener(listener),
+    _lock(lock),
     _session(std::make_unique<Session>())
 {
 }
@@ -278,11 +310,14 @@ Server::~Server()
 {
     ::close(_listener);
     ::unlink(_options.socket.c_str());
+    // Released last, so that no other server touches the path while it is still being removed.
+    ::close(_lock);
 }
 
-void Server::run(const std::stop_token& stop)
+bool Server::run(const std::stop_token& stop)
 {
-    while (!stop.stop_requested()) {
+    bool serving = true;
+    while (serving && !stop.stop_requested()) {
         std::vector<pollfd> watched{{_listener, POLLIN, 0}};
         const auto watch = [&](const Connection* connection) {
             if (connection != nullptr) {
@@ -298,7 +333,8 @@ void Server::run(const std::stop_token& stop)
         const int wait = _session->tuned() ? 2 : 20;
         if (::poll(watched.data(), static_cast<nfds_t>(watched.size()), wait) < 0 && errno != EINTR) {
             _log.write(LogLevel::error, "poll: {}", last_error());
-            break;
+            serving = false;
+            continue;
         }
         const auto ready = [&](const Connection& connection) {
             return std::ranges::any_of(watched, [&](const pollfd& entry) {
@@ -349,6 +385,7 @@ void Server::run(const std::stop_token& stop)
         });
     }
     drop_control("the server is stopping");
+    return serving;
 }
 
 void Server::accept()

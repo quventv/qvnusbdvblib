@@ -6,8 +6,13 @@
 
 #include "firmware/directory.hpp"
 
+#include <qvnusbdvb/firmware.h>
+
+#include <cstdio>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <unistd.h>
 
@@ -86,6 +91,34 @@ void absent_files_and_folders()
     }
 }
 
+/// @return What reading an absent file through the loader the drivers call writes to standard error.
+std::string absent_read_output(const std::filesystem::path& capture)
+{
+    std::fflush(stderr);
+    const int kept = ::dup(STDERR_FILENO);
+    const int file = ::open(capture.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    ::dup2(file, STDERR_FILENO);
+    std::uint8_t* data = nullptr;
+    std::size_t size = 0;
+    check(qvn_firmware_read("absent.fw", &data, &size) == QVN_FIRMWARE_ABSENT, "an absent file");
+    std::fflush(stderr);
+    ::dup2(kept, STDERR_FILENO);
+    ::close(file);
+    ::close(kept);
+    std::ifstream written(capture);
+    return std::string(std::istreambuf_iterator<char>(written), std::istreambuf_iterator<char>());
+}
+
+void the_loader_follows_the_log_level()
+{
+    const Folder folder;
+    const std::filesystem::path capture = folder.firmware() / "stderr.txt";
+    qvn_firmware_configure(folder.firmware().c_str());
+    check(absent_read_output(capture).empty(), "a debug message to be silent at the default level");
+    qvn::set_firmware_log_threshold(qvn::LogLevel::debug);
+    check(absent_read_output(capture).find("no firmware file") != std::string::npos, "the chosen level to reach the loader");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[])
@@ -95,5 +128,6 @@ int main(int argc, char* argv[])
         {"refuses_names_with_folders", refuses_names_with_folders},
         {"refuses_unusable_files", refuses_unusable_files},
         {"absent_files_and_folders", absent_files_and_folders},
+        {"the_loader_follows_the_log_level", the_loader_follows_the_log_level},
     });
 }

@@ -7,6 +7,7 @@
 /// 4 when `serve` finds no claimed device, 5 when the claimed device cannot be used.
 
 #include "bridge/server.hpp"
+#include "firmware/directory.hpp"
 #include "kernel_tuner.hpp"
 #include "log.hpp"
 #include "usb/libusb_transport.hpp"
@@ -15,6 +16,7 @@
 #include <qvnusbdvb/kernel.h>
 
 #include <algorithm>
+#include <atomic>
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
@@ -23,6 +25,7 @@
 #include <span>
 #include <string_view>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -94,14 +97,21 @@ int serve(const qvn::Log& log, const Options& options, const qvn::UsbDevice& dev
     sigemptyset(&ending);
     sigaddset(&ending, SIGINT);
     sigaddset(&ending, SIGTERM);
-    const std::jthread serving([&](const std::stop_token& stop) { (*server)->run(stop); });
+    std::atomic<bool> failed = false;
+    const std::jthread serving([&](const std::stop_token& stop) {
+        if (!(*server)->run(stop)) {
+            failed = true;
+            // Wakes the waiting thread, which would otherwise keep a process that serves nothing.
+            ::kill(::getpid(), SIGTERM);
+        }
+    });
     std::println("serving {} on {}", (*tuner)->name(), options.socket.string());
     // Whoever started the process waits for this line, which a pipe would otherwise hold back.
     std::fflush(stdout);
     int received = 0;
     sigwait(&ending, &received);
     log.write(qvn::LogLevel::info, "stopping on signal {}", received);
-    return 0;
+    return failed ? 2 : 0;
 }
 
 }  // namespace
@@ -124,6 +134,7 @@ int main(int argc, char* argv[])
     }
 
     const qvn::Log log(options->threshold);
+    qvn::set_firmware_log_threshold(options->threshold);
     qvn_kernel_start(options->firmware);
 
     const auto bus = qvn::UsbBus::open(log);

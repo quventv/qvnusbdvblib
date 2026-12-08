@@ -42,4 +42,8 @@ private:
     std::optional<std::filesystem::path> _path;
 };
 
+/// Sets the lowest level written by the loader the drivers call, which carries no log of its own.
+/// @param threshold The level.
+void set_firmware_log_threshold(LogLevel threshold);
+
 }  // namespace qvn

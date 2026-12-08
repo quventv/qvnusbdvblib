@@ -42,7 +42,8 @@ struct ServerOptions {
 class Server final {
 public:
     /// Creates and listens on the socket. A socket file left by a server that is gone is replaced;
-    /// anything else at the path is left alone.
+    /// anything else at the path is left alone. A lock file beside the socket, held while the server
+    /// lives, tells a living server from a leftover: a system may refuse a connection to either.
     /// @param log Where events and refusals are written. It must outlive the server.
     /// @param tuner The tuner, which must outlive the server.
     /// @param options How to behave.
@@ -58,7 +59,8 @@ public:
 
     /// Serves until asked to stop, then stops the tuner.
     /// @param stop The request to stop, honoured within a few milliseconds.
-    void run(const std::stop_token& stop);
+    /// @return True when it ended on request; false when it could not go on serving.
+    bool run(const std::stop_token& stop);
 
 private:
     class Connection;
@@ -66,7 +68,7 @@ private:
     /// Why a stream connection was closed, as the control client is told.
     enum class StreamEnd { client_left, unexpected_data, slow_consumer };
 
-    Server(const Log& log, Tuner& tuner, ServerOptions options, int listener);
+    Server(const Log& log, Tuner& tuner, ServerOptions options, int listener, int lock);
 
     void accept();
     void receive(Connection& connection);
@@ -83,6 +85,7 @@ private:
     Tuner& _tuner;
     const ServerOptions _options;
     int _listener;
+    int _lock;
     std::vector<std::unique_ptr<Connection>> _opening;
     std::unique_ptr<Connection> _control;
     std::unique_ptr<Connection> _stream;

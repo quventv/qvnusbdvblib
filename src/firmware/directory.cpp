@@ -55,12 +55,18 @@ std::expected<std::vector<std::uint8_t>, FirmwareError> FirmwareDirectory::read(
 
 namespace {
 
-const qvn::Log firmware_log(qvn::LogLevel::warn);
+qvn::Log firmware_log(qvn::LogLevel::warn);
 std::mutex firmware_lock;
 // The kernel interface carries no context, so one folder serves the process.
 qvn::FirmwareDirectory firmware_directory(firmware_log, std::nullopt);
 
 }  // namespace
+
+void qvn::set_firmware_log_threshold(LogLevel threshold)
+{
+    const std::lock_guard lock(firmware_lock);
+    firmware_log = Log(threshold);
+}
 
 extern "C" {
 
