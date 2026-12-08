@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <random>
 #include <span>
 #include <vector>
 
@@ -181,6 +182,37 @@ public:
 
 private:
     std::uint8_t _command = 0;
+};
+
+/// A sound chip whose answers are damaged now and then, in a way its seed makes repeatable.
+class CorruptingChip final : public Chip {
+public:
+    /// @param sound The chip behind, which must outlive this one.
+    /// @param seed Chooses which answers are damaged and how.
+    CorruptingChip(Chip& sound, std::uint32_t seed) : _sound(sound), _random(seed) {}
+
+    void receive(std::span<const std::uint8_t> data) override { _sound.receive(data); }
+
+    void answer(std::span<std::uint8_t> data) override
+    {
+        _sound.answer(data);
+        // One answer in four, so that a probe gets past its first questions often enough to ask more.
+        if (data.empty() || _random() % 4 != 0) {
+            return;
+        }
+        ++damaged;
+        const std::size_t first = _random() % data.size();
+        for (std::size_t index = first; index < data.size(); ++index) {
+            data[index] = static_cast<std::uint8_t>(_random());
+        }
+    }
+
+    /// The number of answers damaged.
+    int damaged = 0;
+
+private:
+    Chip& _sound;
+    std::minstd_rand _random;
 };
 
 /// A firmware image in the 17 byte format si2168 recognises: a length, then that many command bytes.

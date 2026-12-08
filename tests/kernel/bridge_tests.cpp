@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <map>
 #include <memory>
 #include <string>
@@ -253,6 +254,36 @@ void chips_behind_a_removed_device()
     check(demodulator.reads == 0, "nothing to reach it");
 }
 
+/// What a device answers is input from outside: the drivers must refuse it or work, never break.
+void hostile_chip_answers()
+{
+    const FirmwareFolder folder;
+    folder.write(sound_image());
+    qvn_kernel_start(folder.path().c_str());
+    constexpr int seeds = 40;
+    int damaged = 0;
+    int complete = 0;
+    int refused = 0;
+    for (std::uint32_t seed = 1; seed <= seeds; ++seed) {
+        qvn::testing::SimulatedDemodulator demodulator(command_crc(sound_image()));
+        qvn::testing::SimulatedTuner tuner;
+        qvn::testing::CorruptingChip hostile_demodulator(demodulator, seed);
+        qvn::testing::CorruptingChip hostile_tuner(tuner, seed * 7919);
+        Rig rig;
+        rig.bridge.place(qvn::testing::demodulator_address, hostile_demodulator);
+        rig.bridge.place(qvn::testing::tuner_address, hostile_tuner);
+        int initialised = 1;
+        const qvn_attach reached = qvn_harness_attach_chips(rig.harness, &initialised);
+        complete += reached == QVN_ATTACH_COMPLETE;
+        refused += reached == QVN_ATTACH_NO_DEMODULATOR || reached == QVN_ATTACH_NO_TUNER;
+        damaged += hostile_demodulator.damaged + hostile_tuner.damaged;
+    }
+    // Both outcomes must occur, or the damage reaches nothing past the first question.
+    check(complete + refused == seeds, "every run to end in an attach or a refusal");
+    check(damaged > seeds && complete > 0 && refused > 0,
+          std::format("damage on both paths: {} answers, {} complete, {} refused", damaged, complete, refused));
+}
+
 /// Starts the kernel without firmware before a case that does not name a folder itself.
 std::function<void()> started(void (*body)())
 {
@@ -282,5 +313,6 @@ int main(int argc, char* argv[])
         {"no_firmware_folder", no_firmware_folder},
         {"truncated_firmware", truncated_firmware},
         {"firmware_that_is_a_folder", firmware_that_is_a_folder},
+        {"hostile_chip_answers", hostile_chip_answers},
     });
 }

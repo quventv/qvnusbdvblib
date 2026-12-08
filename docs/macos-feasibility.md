@@ -129,7 +129,7 @@ The process does not watch for a removed device to return, although binding the 
 | 5 firmware | the firmware folder | names with folders, empty, oversized and absent files, the log level |
 | 16 server | the socket protocol with a scripted tuner | malformed and oversized messages, second clients, slow and vanishing clients, socket files, a wait that fails |
 | 8 chip probe | `si2168` and `si2157` on a scripted I2C bus | silent, failing, unknown and absent chips |
-| 15 bridge | `em28xx` register, I2C and URB code | streaming, stall, removal, blocking calls under a lock, firmware sound, damaged, missing, truncated |
+| 16 bridge | `em28xx` register, I2C and URB code | streaming, stall, removal, blocking calls under a lock, firmware sound, damaged, missing, truncated, answers of both chips damaged over 40 seeds |
 | 10 device | probe to socket on a simulated soloHD | refused descriptors, lock, DVB-T and T2, pipe selection, stop, no signal, no firmware, removal and rebinding, isochronous |
 | 3 command line | `probe` and `serve` | refused arguments, no device attached |
 

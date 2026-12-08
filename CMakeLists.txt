@@ -158,7 +158,8 @@ if(BUILD_TESTING)
     qvn_cases(bridge qvnusbdvb_bridge_tests registers control_faults bulk_stream isochronous_stream silent_stream_stops
         stalled_stream_recovers control_read_under_a_lock_while_streaming removed_while_streaming
         chips_behind_a_removed_device sound_firmware damaged_firmware
-        missing_firmware no_firmware_folder truncated_firmware firmware_that_is_a_folder)
+        missing_firmware no_firmware_folder truncated_firmware firmware_that_is_a_folder
+        hostile_chip_answers)
     qvn_cases(device qvnusbdvb_device_tests binds_from_descriptors refused_devices tunes_locks_and_streams selects_a_pipe
         no_signal
         demodulator_without_firmware removed_while_streaming removed_while_idle_and_released_while_streaming
