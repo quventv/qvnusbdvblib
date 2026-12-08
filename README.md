@@ -1,7 +1,16 @@
+<p align="center"><img src="docs/assets/header.svg" alt="Monochrome television test card of qvnusbdvb" width="100%"></p>
+
 # qvnusbdvb
 
-[![CI](https://github.com/quventv/qvnusbdvb/actions/workflows/ci.yml/badge.svg)](https://github.com/quventv/qvnusbdvb/actions/workflows/ci.yml)
-[![Licence: GPL-2.0-only](https://img.shields.io/badge/licence-GPL--2.0--only-blue)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/quventv/qvnusbdvb/ci.yml?label=CI&logo=github)](https://github.com/quventv/qvnusbdvb/actions/workflows/ci.yml)
+[![Licence](https://img.shields.io/github/license/quventv/qvnusbdvb?label=licence)](LICENSE)
+![C11](https://img.shields.io/badge/C-11-A8B9CC?logo=c&logoColor=black)
+![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)
+![CMake 3.31+](https://img.shields.io/badge/CMake-3.31%2B-064F8C?logo=cmake&logoColor=white)
+![libusb 1.0](https://img.shields.io/badge/libusb-1.0-555555)
+![macOS](https://img.shields.io/badge/platform-macOS-000000?logo=apple&logoColor=white)
+![Experimental](https://img.shields.io/badge/status-experimental-orange)
+![Last commit](https://img.shields.io/github/last-commit/quventv/qvnusbdvb)
 
 qvnusbdvb runs the Linux drivers of USB TV tuners as an ordinary program over libusb, for computers whose system has no driver for them. macOS comes first. The transport stream reaches [qvntuner](https://github.com/quventv/qvntunerlib) through a local socket.
 
@@ -43,7 +52,7 @@ src/kernel        glue between the Linux driver and the program
 src/usb           USB access through libusb
 src/bridge        local socket server
 src/firmware      firmware loading
-compat            userspace kernel shim
+compat            headers that build the Linux sources outside the kernel
 tests             driver, transport, firmware and server tests
 ```
 
