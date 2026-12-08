@@ -7,7 +7,7 @@
 ![C11](https://img.shields.io/badge/C-11-A8B9CC?logo=c&logoColor=black)
 ![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)
 ![CMake 3.31+](https://img.shields.io/badge/CMake-3.31%2B-064F8C?logo=cmake&logoColor=white)
-![libusb 1.0](https://img.shields.io/badge/libusb-1.0-555555)
+![libusb 1.0.30+](https://img.shields.io/badge/libusb-1.0.30%2B-555555)
 ![macOS](https://img.shields.io/badge/platform-macOS-000000?logo=apple&logoColor=white)
 ![Experimental](https://img.shields.io/badge/status-experimental-orange)
 ![Last commit](https://img.shields.io/github/last-commit/quventv/qvnusbdvb)
@@ -19,7 +19,7 @@ qvnusbdvb runs the Linux drivers of USB TV tuners as an ordinary program over li
 
 ## Building
 
-CMake, Ninja and libusb are required. On macOS, `brew install ninja pkgconf libusb` provides the last two.
+CMake 3.31 or later, Ninja, pkg-config and libusb 1.0.30 or later are required. On macOS, `brew install cmake ninja pkgconf libusb` provides them.
 
 ```sh
 cmake -S . -B build -G Ninja
