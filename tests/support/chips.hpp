@@ -127,6 +127,10 @@ public:
         // 0xA0 asks the DVB-T status and 0x50 the DVB-T2 one; byte two holds the lock.
         if ((_command == 0xA0 || _command == 0x50) && data.size() > 2) {
             data[2] = locked ? 0x06 : 0x00;
+            // Byte three is the carrier to noise ratio in quarters of a dB.
+            if (data.size() > 3) {
+                data[3] = locked ? carrier_to_noise : 0;
+            }
             return;
         }
         if (_command == 0x02 && data.size() > si2168_b40.size()) {
@@ -141,6 +145,9 @@ public:
     /// The value of pipe before any selection, and the one for a selection left to the chip.
     static constexpr int no_selection = -2;
     static constexpr int automatic_pipe = -1;
+
+    /// The ratio answered while locked, 25 dB.
+    static constexpr std::uint8_t carrier_to_noise = 100;
 
     /// The last physical layer pipe selected.
     std::atomic<int> pipe = no_selection;
@@ -178,7 +185,14 @@ public:
         if (_command == 0x11 && data.size() == 10) {
             std::ranges::copy(std::array<std::uint8_t, 3>{'3', '0', 5}, data.begin() + 6);
         }
+        // The statistics query: byte three is the strength in dBm, signed.
+        if (_command == 0x42 && data.size() > 3) {
+            data[3] = static_cast<std::uint8_t>(strength);
+        }
     }
+
+    /// The strength answered, in dBm.
+    static constexpr std::int8_t strength = -42;
 
 private:
     std::uint8_t _command = 0;

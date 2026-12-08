@@ -42,6 +42,8 @@ const qvn::Log quiet(qvn::LogLevel::error);
 class ScriptedTuner final : public qvn::bridge::Tuner {
 public:
     std::atomic<Signal> reception = Signal::locked;
+    /// Whether the driver states a strength and a noise ratio.
+    std::atomic<bool> measuring = false;
     std::atomic<int> signal_error = -1;
     std::atomic<int> tune_error = -1;
     std::atomic<int> read_error = -1;
@@ -72,6 +74,11 @@ public:
             return std::unexpected(static_cast<TunerError>(signal_error.load()));
         }
         return reception.load();
+    }
+
+    qvn::bridge::Measures measures() override
+    {
+        return measuring ? qvn::bridge::Measures{-42'000, 25'500} : qvn::bridge::Measures{};
     }
 
     std::expected<qvn::bridge::TunerData, TunerError> read(std::span<std::uint8_t> buffer) override
@@ -342,6 +349,22 @@ void removal()
     check(ask(*again, {{"command", "info"}}).value("state", std::string()) == "removed", "a new client to be told the device is gone");
 }
 
+void measures_while_tuned()
+{
+    Running running;
+    running.tuner.measuring = true;
+    const auto control = running.open("control");
+    const auto status = [&] { return ask(*control, {{"command", "status"}}); };
+    check(!status().contains("strength_mdbm") && !status().contains("cnr_mdb"), "no measure before a tune");
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(status().value("strength_mdbm", 0) == -42'000 && status().value("cnr_mdb", 0) == 25'500, "the measures of the driver");
+    running.tuner.measuring = false;
+    check(!status().contains("strength_mdbm") && !status().contains("cnr_mdb"), "no field where the driver states none");
+    running.tuner.measuring = true;
+    check(ask(*control, {{"command", "stop"}}).value("ok", false), "the stop");
+    check(!status().contains("strength_mdbm"), "no measure after the stop");
+}
+
 void passing_and_lasting_status_faults()
 {
     const qvn::Log warnings(qvn::LogLevel::warn);
@@ -548,6 +571,7 @@ int main(int argc, char* argv[])
         {"tuner_that_does_not_start", tuner_that_does_not_start},
         {"removal", removal},
         {"reading_that_fails", reading_that_fails},
+        {"measures_while_tuned", measures_while_tuned},
         {"passing_and_lasting_status_faults", passing_and_lasting_status_faults},
         {"slow_stream_client", slow_stream_client},
         {"stream_close_reasons", stream_close_reasons},

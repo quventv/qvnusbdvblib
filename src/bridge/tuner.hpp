@@ -28,6 +28,14 @@ struct TuneRequest {
 /// What the demodulator receives.
 enum class Signal { none, carrier, locked };
 
+/// What the driver measures of the signal, each only where it states it.
+struct Measures {
+    /// The strength in thousandths of a dBm.
+    std::optional<std::int64_t> strength_mdbm = std::nullopt;
+    /// The carrier to noise ratio in thousandths of a dB.
+    std::optional<std::int64_t> cnr_mdb = std::nullopt;
+};
+
 /// Why a tuner could not do what was asked.
 enum class TunerError {
     /// The demodulator has not started, so there is nothing to report yet.
@@ -64,6 +72,9 @@ public:
 
     /// @return What is received, or why that cannot be told.
     [[nodiscard]] virtual std::expected<Signal, TunerError> signal() = 0;
+
+    /// @return The measures of the signal being received; empty where the driver states none.
+    [[nodiscard]] virtual Measures measures() = 0;
 
     /// @param buffer Receives transport packets.
     /// @return What was read, or why reading failed.

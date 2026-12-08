@@ -527,6 +527,15 @@ void Server::handle_request(const std::string& line)
         reply["stream_bytes"] = _session->streamed;
         reply["discarded_bytes"] = _session->discarded;
         reply["overflows"] = _session->overflows;
+        if (_session->tuned()) {
+            const Measures measures = _tuner.measures();
+            if (measures.strength_mdbm) {
+                reply["strength_mdbm"] = *measures.strength_mdbm;
+            }
+            if (measures.cnr_mdb) {
+                reply["cnr_mdb"] = *measures.cnr_mdb;
+            }
+        }
         return answer(nullptr);
     }
     if (command == "stop") {

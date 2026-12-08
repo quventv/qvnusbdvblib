@@ -73,9 +73,13 @@ also arrive on this connection, between replies; they have `event` and never `ok
 | Request | Fields of a successful reply |
 |---|---|
 | `{"command":"info"}` | `name` (string), `delivery_systems` (`["DVBT","DVBT2"]`), `state` |
-| `{"command":"status"}` | `state`, `stream_bytes`, `discarded_bytes`, `overflows` |
+| `{"command":"status"}` | `state`, `stream_bytes`, `discarded_bytes`, `overflows`; while tuned also `strength_mdbm` and `cnr_mdb` |
 | `{"command":"tune",...}` | none |
 | `{"command":"stop"}` | none |
+
+`strength_mdbm` is the signal strength in thousandths of a dBm and `cnr_mdb` the carrier to noise ratio in
+thousandths of a dB, both integers. Each is present only while the driver states it in decibels, so a client
+treats an absent one as unknown.
 
 The counters belong to the control connection: they start at zero when it opens and are not reset by
 `tune`. `stream_bytes` counts what was queued for the stream connection, `discarded_bytes` what arrived

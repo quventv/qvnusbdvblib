@@ -207,6 +207,12 @@ void selects_a_pipe()
         return;
     }
     check((*tuner)->tune(channel).has_value() && locks(**tuner), "a DVB-T lock");
+    // The tuner chip's statistics are read by the driver on a timer, a second after it starts.
+    check(eventually([&] {
+              const auto measures = (*tuner)->measures();
+              return measures.cnr_mdb == 25'000 && measures.strength_mdbm == SimulatedTuner::strength * 1'000;
+          }),
+          "the ratio of the demodulator and the strength of the tuner");
     std::this_thread::sleep_for(100ms);
     check(stick.demodulator.pipe == SimulatedDemodulator::no_selection, "no pipe selection in DVB-T");
     const auto selects = [&](std::optional<std::uint8_t> plp, int expected) {

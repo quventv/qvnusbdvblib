@@ -40,6 +40,14 @@ enum qvn_signal {
 	QVN_SIGNAL_LOCKED,
 };
 
+/** What a driver measures of the signal; each value stands only where the driver states it in decibels. */
+struct qvn_measures {
+	int has_strength;
+	int64_t strength_mdbm;
+	int has_cnr;
+	int64_t cnr_mdb;
+};
+
 /** An open tuner. */
 struct qvn_tuner;
 
@@ -71,6 +79,14 @@ enum qvn_dvb_result qvn_tuner_tune(struct qvn_tuner *tuner, enum qvn_delivery de
  * @return Whether the demodulator answered.
  */
 enum qvn_dvb_result qvn_tuner_signal(struct qvn_tuner *tuner, enum qvn_signal *signal);
+
+/**
+ * @param tuner The tuner.
+ * @param measures Receives the strength in thousandths of a dBm and the carrier to noise ratio in thousandths of a
+ *        dB, each flagged where the driver states it.
+ * @return Whether the frontend answered.
+ */
+enum qvn_dvb_result qvn_tuner_measures(struct qvn_tuner *tuner, struct qvn_measures *measures);
 
 /**
  * Reads transport packets without waiting.

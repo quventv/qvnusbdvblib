@@ -145,6 +145,34 @@ qvn_tuner_signal(struct qvn_tuner *tuner, enum qvn_signal *signal)
 	return (qvn_result_of(error));
 }
 
+/* A statistic is told only in decibels: a relative counter has no portable meaning. */
+static int
+qvn_decibels(const struct dtv_fe_stats *statistic, int64_t *value)
+{
+	if (statistic->len == 0 || statistic->stat[0].scale != FE_SCALE_DECIBEL)
+		return (0);
+	*value = statistic->stat[0].svalue;
+	return (1);
+}
+
+enum qvn_dvb_result
+qvn_tuner_measures(struct qvn_tuner *tuner, struct qvn_measures *measures)
+{
+	struct dtv_property properties[2] = {
+		{ .cmd = DTV_STAT_SIGNAL_STRENGTH },
+		{ .cmd = DTV_STAT_CNR },
+	};
+	struct dtv_properties request = { .num = 2, .props = properties };
+	int error = qvn_control(tuner->frontend, FE_GET_PROPERTY, &request);
+
+	*measures = (struct qvn_measures){ 0 };
+	if (error == 0) {
+		measures->has_strength = qvn_decibels(&properties[0].u.st, &measures->strength_mdbm);
+		measures->has_cnr = qvn_decibels(&properties[1].u.st, &measures->cnr_mdb);
+	}
+	return (qvn_result_of(error));
+}
+
 enum qvn_dvb_result
 qvn_tuner_read(struct qvn_tuner *tuner, uint8_t *data, size_t capacity, size_t *length, int *overflowed)
 {

@@ -31,6 +31,7 @@ public:
     [[nodiscard]] std::string name() const override { return _name; }
     [[nodiscard]] std::expected<void, bridge::TunerError> tune(const bridge::TuneRequest& request) override;
     [[nodiscard]] std::expected<bridge::Signal, bridge::TunerError> signal() override;
+    [[nodiscard]] bridge::Measures measures() override;
     [[nodiscard]] std::expected<bridge::TunerData, bridge::TunerError> read(std::span<std::uint8_t> buffer) override;
     void stop() override;
 

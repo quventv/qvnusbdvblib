@@ -101,6 +101,22 @@ std::expected<bridge::Signal, bridge::TunerError> KernelTuner::signal()
     return bridge::Signal::none;
 }
 
+bridge::Measures KernelTuner::measures()
+{
+    qvn_measures read{};
+    if (!present() || qvn_tuner_measures(_tuner, &read) != QVN_DVB_OK) {
+        return {};
+    }
+    bridge::Measures measures;
+    if (read.has_strength != 0) {
+        measures.strength_mdbm = read.strength_mdbm;
+    }
+    if (read.has_cnr != 0) {
+        measures.cnr_mdb = read.cnr_mdb;
+    }
+    return measures;
+}
+
 std::expected<bridge::TunerData, bridge::TunerError> KernelTuner::read(std::span<std::uint8_t> buffer)
 {
     if (!present()) {

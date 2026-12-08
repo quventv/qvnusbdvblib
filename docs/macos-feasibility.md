@@ -129,7 +129,7 @@ The process does not watch for a removed device to return, although binding the 
 |---|---|---|
 | 16 transport | the common rules on the simulated device | short reads, time limits, stall, kill against resubmission, removal and return |
 | 5 firmware | the firmware folder | names with folders, empty, oversized and absent files, the log level |
-| 16 server | the socket protocol with a scripted tuner | malformed and oversized messages, second clients, slow and vanishing clients, socket files, a wait that fails |
+| 17 server | the socket protocol with a scripted tuner | malformed and oversized messages, second clients, slow and vanishing clients, socket files, a wait that fails, signal measures |
 | 9 chip probe | `si2168` and `si2157` on a scripted I2C bus | silent, failing, unknown and absent chips, the driver's message about a refusal |
 | 16 bridge | `em28xx` register, I2C and URB code | streaming, stall, removal, blocking calls under a lock, firmware sound, damaged, missing, truncated, answers of both chips damaged over 40 seeds |
 | 10 device | probe to socket on a simulated soloHD | refused descriptors, lock, DVB-T and T2, pipe selection, stop, no signal, no firmware, removal and rebinding, isochronous |
@@ -151,6 +151,7 @@ DVB-T multiplexes. The firmware files came from LibreELEC/dvb-firmware and staye
 | Firmware | the demodulator went from its ROM 6.0.1 to 6.0.13 |
 | Lock and stream | UHF multiplexes lock in 0.4 to 2 s and deliver the transport stream; a weak one locks only on some attempts |
 | A whole band scan by [qvntuner](https://github.com/quventv/qvntunerlib) over the bridge | 205 services on 10 DVB-T multiplexes between 546 and 690 MHz; 36 frequencies asked in about 7 minutes, an empty one costing a lock wait for each standard |
+| Signal measures | -58 to -60 dBm with a carrier to noise ratio of 30 dB on a strong multiplex and 24 dB on another; a channel that does not lock states a strength and no ratio |
 | Status read straight after a tune | refused with `-EIO` while the tune is still configuring the demodulator, then answered; reported only if it lasts |
 
 Not tried: removal during capture, a DVB-T2 multiplex (none is on air here), a long capture, and a
