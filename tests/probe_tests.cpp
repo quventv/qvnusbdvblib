@@ -4,7 +4,10 @@
 
 #include <qvnusbdvb/kernel.h>
 
+#include "kernel_messages.hpp"
+
 #include "kernel/solohd_chips.h"
+#include "support/captured_error.hpp"
 #include "support/check.hpp"
 #include "support/chips.hpp"
 
@@ -15,6 +18,7 @@
 #include <cstdint>
 #include <format>
 #include <map>
+#include <string>
 #include <span>
 #include <string_view>
 
@@ -126,6 +130,23 @@ void unknown_demodulator()
     check(bus.attach() == QVN_ATTACH_NO_DEMODULATOR, "an unknown revision to be refused");
 }
 
+/// What a driver says about a chip it refuses reaches the log, at the level asked for.
+void a_refusal_is_explained()
+{
+    const auto attach = [] {
+        ReadyChip demodulator(no_such_part);
+        ScriptedBus bus;
+        bus.place(demodulator_address, demodulator);
+        check(bus.attach() == QVN_ATTACH_NO_DEMODULATOR, "the refusal");
+    };
+    const std::string explained = qvn::testing::captured_error(attach);
+    // The reason itself is a debug message, which a Linux build leaves out too.
+    check(explained.find("warn: driver: WARN:") != std::string::npos && explained.find("probe failed = -19") != std::string::npos,
+          std::format("the refusal the drivers report, got '{}'", explained));
+    qvn::set_kernel_log_threshold(qvn::LogLevel::error);
+    check(qvn::testing::captured_error(attach).empty(), "nothing below the level asked for");
+}
+
 /// The demodulator attaches and the absent tuner behind it is refused.
 void demodulator_alone()
 {
@@ -164,6 +185,7 @@ int main(int argc, char* argv[])
         {"failing_demodulator", failing_demodulator},
         {"unknown_demodulator", unknown_demodulator},
         {"demodulator_alone", demodulator_alone},
+        {"a_refusal_is_explained", a_refusal_is_explained},
         {"both_chips", both_chips},
     });
 }

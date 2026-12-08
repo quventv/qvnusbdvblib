@@ -8,6 +8,7 @@
 
 #include "bridge/server.hpp"
 #include "firmware/directory.hpp"
+#include "kernel_messages.hpp"
 #include "kernel_tuner.hpp"
 #include "log.hpp"
 #include "usb/libusb_transport.hpp"
@@ -135,6 +136,7 @@ int main(int argc, char* argv[])
 
     const qvn::Log log(options->threshold);
     qvn::set_firmware_log_threshold(options->threshold);
+    qvn::set_kernel_log_threshold(options->threshold);
     qvn_kernel_start(options->firmware);
 
     const auto bus = qvn::UsbBus::open(log);

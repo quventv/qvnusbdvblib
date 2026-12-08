@@ -3,6 +3,7 @@
 /// The protocol of the local socket bridge against a scripted tuner. One case per argument.
 
 #include "support/bridge_client.hpp"
+#include "support/captured_error.hpp"
 #include "support/check.hpp"
 #include "support/temporary_folder.hpp"
 
@@ -119,9 +120,9 @@ struct Running {
     std::jthread thread;
 
     explicit Running(std::chrono::milliseconds lock_timeout = 5s, std::size_t backlog = 4U * 1024U * 1024U,
-                     std::chrono::milliseconds fault_grace = 2s)
+                     std::chrono::milliseconds fault_grace = 2s, const qvn::Log& log = quiet)
     {
-        auto listening = Server::listen(quiet, tuner, ServerOptions{folder.socket(), lock_timeout, backlog, fault_grace});
+        auto listening = Server::listen(log, tuner, ServerOptions{folder.socket(), lock_timeout, backlog, fault_grace});
         check(listening.has_value(), "the server to listen");
         server = std::move(*listening);
         thread = std::jthread([this](const std::stop_token& stop) { server->run(stop); });
@@ -343,20 +344,29 @@ void removal()
 
 void passing_and_lasting_status_faults()
 {
-    Running running(5s, 4U * 1024U * 1024U, 500ms);
+    const qvn::Log warnings(qvn::LogLevel::warn);
+    Running running(5s, 4U * 1024U * 1024U, 500ms, warnings);
     const auto control = running.open("control");
     check(ask(*control, tune_message()).value("ok", false), "the tune");
     check(control->receive_until("state", "locked").has_value(), "the lock");
-    running.tuner.signal_error = static_cast<int>(TunerError::failed);
-    std::this_thread::sleep_for(100ms);
-    running.tuner.signal_error = -1;
-    std::this_thread::sleep_for(700ms);
+    const std::string passing = qvn::testing::captured_error([&] {
+        running.tuner.signal_error = static_cast<int>(TunerError::failed);
+        std::this_thread::sleep_for(100ms);
+        running.tuner.signal_error = -1;
+        std::this_thread::sleep_for(700ms);
+    });
+    check(passing.empty(), "a passing fault to raise no warning");
     check(ask(*control, {{"command", "status"}}).value("state", std::string()) == "locked", "a passing fault to be forgiven");
     check(running.tuner.stops == 0, "without stopping the tuner");
     const auto started = std::chrono::steady_clock::now();
-    running.tuner.signal_error = static_cast<int>(TunerError::failed);
-    check(control->receive_until("state", "failed").has_value(), "a lasting fault to end the session");
+    bool failed = false;
+    const std::string lasting = qvn::testing::captured_error([&] {
+        running.tuner.signal_error = static_cast<int>(TunerError::failed);
+        failed = control->receive_until("state", "failed").has_value();
+    });
+    check(failed, "a lasting fault to end the session");
     check(std::chrono::steady_clock::now() - started >= 500ms, "after the grace and not before");
+    check(lasting.find("warn: the tuner did not answer its status") != std::string::npos, "and to be warned about");
 }
 
 void reading_that_fails()

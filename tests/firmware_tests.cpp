@@ -2,6 +2,7 @@
 /// @file
 /// The firmware folder against names and files it must refuse. One case per argument.
 
+#include "support/captured_error.hpp"
 #include "support/check.hpp"
 #include "support/temporary_folder.hpp"
 
@@ -9,16 +10,14 @@
 
 #include <qvnusbdvb/firmware.h>
 
-#include <cstdio>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <unistd.h>
 
 using qvn::FirmwareDirectory;
 using qvn::FirmwareError;
+using qvn::testing::captured_error;
 using qvn::testing::check;
 
 namespace {
@@ -89,35 +88,18 @@ void absent_files_and_folders()
     }
 }
 
-/// @return What reading an absent file through the loader the drivers call writes to standard error.
-std::string absent_read_output(const std::filesystem::path& capture)
-{
-    std::fflush(stderr);
-    const int kept = ::dup(STDERR_FILENO);
-    const int file = ::open(capture.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (kept < 0 || file < 0 || ::dup2(file, STDERR_FILENO) < 0) {
-        check(false, "standard error to be captured");
-        return {};
-    }
-    std::uint8_t* data = nullptr;
-    std::size_t size = 0;
-    check(qvn_firmware_read("absent.fw", &data, &size) == QVN_FIRMWARE_ABSENT, "an absent file");
-    std::fflush(stderr);
-    ::dup2(kept, STDERR_FILENO);
-    ::close(file);
-    ::close(kept);
-    std::ifstream written(capture);
-    return std::string(std::istreambuf_iterator<char>(written), std::istreambuf_iterator<char>());
-}
-
 void the_loader_follows_the_log_level()
 {
     const Folder folder;
-    const std::filesystem::path capture = folder.firmware() / "stderr.txt";
     qvn_firmware_configure(folder.firmware().c_str());
-    check(absent_read_output(capture).empty(), "a debug message to be silent at the default level");
+    const auto read_absent = [] {
+        std::uint8_t* data = nullptr;
+        std::size_t size = 0;
+        check(qvn_firmware_read("absent.fw", &data, &size) == QVN_FIRMWARE_ABSENT, "an absent file");
+    };
+    check(captured_error(read_absent).empty(), "a debug message to be silent at the default level");
     qvn::set_firmware_log_threshold(qvn::LogLevel::debug);
-    check(absent_read_output(capture).find("no firmware file") != std::string::npos, "the chosen level to reach the loader");
+    check(captured_error(read_absent).find("no firmware file") != std::string::npos, "the chosen level to reach the loader");
 }
 
 }  // namespace

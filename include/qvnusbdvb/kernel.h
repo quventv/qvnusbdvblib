@@ -31,6 +31,13 @@ void qvn_kernel_start(const char *firmware_directory);
  */
 const char *qvn_usb_driver_for(uint16_t vendor, uint16_t product);
 
+/**
+ * Takes one message of a hosted driver. The host implements it; drivers call it from any thread.
+ *
+ * @param line The message, opening with "ERR:", "WARN:", "INFO:", "NOTICE:" or "DBG:" when the driver said so.
+ */
+void qvn_kernel_message(const char *line);
+
 #ifdef __cplusplus
 }
 #endif

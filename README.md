@@ -5,7 +5,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/quventv/qvnusbdvblib/ci.yml?label=CI&logo=github)](https://github.com/quventv/qvnusbdvblib/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/github/license/quventv/qvnusbdvblib?label=licence)](LICENSE)
 ![C11](https://img.shields.io/badge/C-11-A8B9CC?logo=c&logoColor=black)
-![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)
+![C++26](https://img.shields.io/badge/C%2B%2B-26%20%7C%2023-00599C?logo=cplusplus&logoColor=white)
 ![CMake 3.31+](https://img.shields.io/badge/CMake-3.31%2B-064F8C?logo=cmake&logoColor=white)
 ![libusb 1.0.30+](https://img.shields.io/badge/libusb-1.0.30%2B-555555)
 ![macOS](https://img.shields.io/badge/platform-macOS-000000?logo=apple&logoColor=white)
@@ -15,7 +15,7 @@
 qvnusbdvb runs the Linux drivers of USB TV tuners as an ordinary program over libusb, for computers whose system has no driver for them. macOS comes first. The repository is `qvnusbdvblib` and the program it builds is `qvnusbdvb`. The transport stream reaches [qvntuner](https://github.com/quventv/qvntunerlib) through a local socket.
 
 > [!IMPORTANT]
-> Early work. The driver of one stick, the Hauppauge WinTV-soloHD (`2040:8268`), probes, tunes and delivers a stream against a simulated device. It has not been tried on hardware.
+> Early work. The driver of one stick, the Hauppauge WinTV-soloHD (`2040:8268`), probes, tunes and delivers a DVB-T stream on Apple silicon ([measurements](docs/macos-feasibility.md#on-the-hardware)). DVB-T2 reception and removal during capture have not been tried.
 
 ## Building
 

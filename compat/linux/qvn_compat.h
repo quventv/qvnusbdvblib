@@ -82,6 +82,42 @@ struct media_device {
 #define class_create(name) (class_create)(NULL, (name))
 #endif
 
+/*
+ * webcamd discards what drivers print, and a real device cannot be diagnosed without it. Debug messages stay
+ * out, as in a Linux build, since some stand in streaming paths.
+ */
+#undef printk
+#undef printk_once
+#undef pr_warn_once
+#undef dev_warn_once
+#undef pr_err
+#undef pr_emerg
+#undef pr_warn
+#undef pr_warning
+#undef pr_info
+#undef dev_dbg
+#undef dev_debug
+#undef dev_dbg_ratelimited
+#undef dev_printk
+int qvn_printk(const char *format, ...);
+#define printk(...) qvn_printk(__VA_ARGS__)
+#define printk_once(...) printk(__VA_ARGS__)
+#define pr_err(...) printk("ERR: " __VA_ARGS__)
+#define pr_emerg(...) printk("ERR: " __VA_ARGS__)
+#define pr_warn(...) printk("WARN: " __VA_ARGS__)
+#define pr_warning(...) printk("WARN: " __VA_ARGS__)
+#define pr_warn_once(...) printk("WARN: " __VA_ARGS__)
+#define pr_info(...) printk("INFO: " __VA_ARGS__)
+#define dev_warn_once(dev, ...) dev_warn(dev, __VA_ARGS__)
+#ifdef QVN_DRIVER_DEBUG
+#define dev_dbg(dev, fmt, ...) printk("DBG: %s: " fmt, dev_name(dev), ##__VA_ARGS__)
+#else
+#define dev_dbg(dev, ...) printk_nop()
+#endif
+#define dev_debug(dev, ...) dev_dbg(dev, __VA_ARGS__)
+#define dev_dbg_ratelimited(dev, ...) dev_dbg(dev, __VA_ARGS__)
+#define dev_printk(level, dev, fmt, ...) printk("INFO: %s: " fmt, dev_name(dev), ##__VA_ARGS__)
+
 /* The blocking event read of dvb-core: poll, because webcamd has no per-waiter wake-up. */
 #define wait_queue_entry wait_queue
 #define init_waitqueue_entry(entry, task) ((void)(entry))

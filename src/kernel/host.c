@@ -96,3 +96,18 @@ tveeprom_hauppauge_analog(struct tveeprom *tvee, unsigned char *eeprom_data)
 	printk(KERN_ERR "qvnusbdvb: the Hauppauge EEPROM reader is not built\n");
 	memset(tvee, 0, sizeof(*tvee));
 }
+
+int
+qvn_printk(const char *format, ...)
+{
+	char line[512];
+	va_list arguments;
+	int length;
+
+	va_start(arguments, format);
+	length = vsnprintf(line, sizeof(line), format, arguments);
+	va_end(arguments);
+	if (length > 0)
+		qvn_kernel_message(line);
+	return (length);
+}

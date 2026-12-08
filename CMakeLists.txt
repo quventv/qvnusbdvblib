@@ -6,7 +6,12 @@ set(QVN_SANITIZE "" CACHE STRING "Sanitizers for every target: address,undefined
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
-set(CMAKE_CXX_STANDARD 23)
+# C++26 where the compiler offers it, C++23 otherwise.
+if("cxx_std_26" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+    set(CMAKE_CXX_STANDARD 26)
+else()
+    set(CMAKE_CXX_STANDARD 23)
+endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -28,7 +33,8 @@ FetchContent_MakeAvailable(nlohmann_json)
 
 # The transport, the firmware folder and the socket bridge are portable.
 add_library(qvnhost STATIC
-    src/bridge/server.cpp src/firmware/directory.cpp src/usb/libusb_transport.cpp src/usb/port.cpp
+    src/bridge/server.cpp src/firmware/directory.cpp src/kernel_messages.cpp src/usb/libusb_transport.cpp
+    src/usb/port.cpp
     src/usb/transport.cpp src/usb_bus.cpp)
 target_include_directories(qvnhost PUBLIC include src)
 target_link_libraries(qvnhost PUBLIC PkgConfig::libusb Threads::Threads PRIVATE nlohmann_json::nlohmann_json)
@@ -131,6 +137,11 @@ target_compile_options(qvnkernelside INTERFACE
     "SHELL:-include linux/qvn_prelude.h" "SHELL:-include webcamd_global.h" "SHELL:-include linux/qvn_compat.h")
 
 # Object libraries, so that the module init entries of every driver reach the executable.
+option(QVN_DRIVER_DEBUG "Print the debug messages of the hosted drivers at the debug log level" OFF)
+if(QVN_DRIVER_DEBUG)
+    target_compile_definitions(qvnkernelside INTERFACE QVN_DRIVER_DEBUG)
+endif()
+
 add_library(qvnkernel OBJECT ${driver_sources} ${shim_sources}
     src/kernel/binding.c src/kernel/dvb.c src/kernel/firmware.c src/kernel/host.c src/kernel/usb_core.c)
 target_link_libraries(qvnkernel PRIVATE qvnkernelside)
@@ -154,7 +165,7 @@ endforeach()
 
 if(BUILD_TESTING)
     qvn_cases(probe qvnusbdvb_tests claims_solohd ignores_strangers empty_bus silent_demodulator failing_demodulator
-        unknown_demodulator demodulator_alone both_chips)
+        unknown_demodulator demodulator_alone both_chips a_refusal_is_explained)
     qvn_cases(bridge qvnusbdvb_bridge_tests registers control_faults bulk_stream isochronous_stream silent_stream_stops
         stalled_stream_recovers control_read_under_a_lock_while_streaming removed_while_streaming
         chips_behind_a_removed_device sound_firmware damaged_firmware
@@ -164,9 +175,10 @@ if(BUILD_TESTING)
         no_signal
         demodulator_without_firmware removed_while_streaming removed_while_idle_and_released_while_streaming
         isochronous_device through_the_socket)
-    # No tuner is attached to a machine that builds this.
-    add_test(NAME serve_without_a_device COMMAND qvnusbdvb serve --socket /tmp/qvnusbdvb-none.sock)
-    set_tests_properties(serve_without_a_device PROPERTIES PASS_REGULAR_EXPRESSION "no supported tuner is attached" TIMEOUT 30)
+    add_test(NAME serve_without_a_device
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -P ${CMAKE_SOURCE_DIR}/cmake/ServeWithoutDevice.cmake)
+    set_tests_properties(serve_without_a_device PROPERTIES
+        PASS_REGULAR_EXPRESSION "no supported tuner is attached" SKIP_REGULAR_EXPRESSION "a tuner is plugged in" TIMEOUT 60)
     add_test(NAME probe_usage COMMAND qvnusbdvb probe --log loud)
     set_tests_properties(probe_usage PROPERTIES WILL_FAIL TRUE TIMEOUT 30)
     add_test(NAME probe_refuses_a_missing_firmware_folder COMMAND qvnusbdvb probe --firmware ${CMAKE_BINARY_DIR}/nowhere)

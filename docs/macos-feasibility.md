@@ -1,11 +1,11 @@
 # Hosting the WinTV-soloHD driver on macOS
 
 The Linux 7.3.8 driver of the Hauppauge WinTV-soloHD (`2040:8268`) runs in one macOS program, built
-with AppleClang from unchanged Linux sources and the userspace kernel shim of webcamd. On a simulated
-device it probes from the USB descriptors, tunes, locks and delivers the transport stream to a client
-of a local socket. It has never touched the hardware.
+with AppleClang from unchanged Linux sources and the userspace kernel shim of webcamd. It probes the
+stick, loads its firmware, tunes, locks and delivers the transport stream to a client of a local
+socket, on a real stick and on a simulated device.
 
-Measured on 7 December 2026 on an Apple silicon Mac with macOS 27.2.1, Apple clang 21.0.0,
+Measured on 7 and 8 December 2026 on an Apple silicon Mac with macOS 27.2.1, Apple clang 21.0.0,
 CMake 4.5.1, libusb 1.0.30.
 
 ```sh
@@ -17,7 +17,9 @@ build/qvnusbdvb serve --socket /tmp/qvnusbdvb.sock --firmware <folder>
 ```
 
 The configuration step downloads Linux, webcamd and nlohmann/json 3.12.0 at fixed versions into the
-build folder. `-DQVN_SANITIZE=address,undefined` or `thread` builds with sanitizers; the thread
+build folder. The project builds as C++26 where the compiler has it and as C++23 otherwise.
+`-DQVN_DRIVER_DEBUG=ON` compiles in the drivers' debug messages, written at `--log debug`.
+`-DQVN_SANITIZE=address,undefined` or `thread` builds with sanitizers; the thread
 sanitizer leaves the drivers out. CI runs the portable part on Linux under both, and the whole project
 on macOS under the first.
 
@@ -37,8 +39,8 @@ Line numbers refer to `drivers/media/usb/em28xx` at Linux `v7.3.8`
 
 A [Linux log of January 2019](https://www.mail-archive.com/linux-media@vger.kernel.org/msg142923.html)
 shows a stick with this identifier at 480 Mbps, streaming in bulk mode on interface 0, with an EM28178,
-a Si2168-B40 that loads `dvb-demod-si2168-b40-01.fw` and a Si2157-A30. Another unit may carry other
-revisions.
+a Si2168-B40 that loads `dvb-demod-si2168-b40-01.fw` and a Si2157-A30. The stick measured here carries
+a Si2168-D60 instead, which loads `dvb-demod-si2168-d60-01.fw`.
 
 ## Firmware
 
@@ -128,26 +130,36 @@ The process does not watch for a removed device to return, although binding the 
 | 16 transport | the common rules on the simulated device | short reads, time limits, stall, kill against resubmission, removal and return |
 | 5 firmware | the firmware folder | names with folders, empty, oversized and absent files, the log level |
 | 16 server | the socket protocol with a scripted tuner | malformed and oversized messages, second clients, slow and vanishing clients, socket files, a wait that fails |
-| 8 chip probe | `si2168` and `si2157` on a scripted I2C bus | silent, failing, unknown and absent chips |
+| 9 chip probe | `si2168` and `si2157` on a scripted I2C bus | silent, failing, unknown and absent chips, the driver's message about a refusal |
 | 16 bridge | `em28xx` register, I2C and URB code | streaming, stall, removal, blocking calls under a lock, firmware sound, damaged, missing, truncated, answers of both chips damaged over 40 seeds |
 | 10 device | probe to socket on a simulated soloHD | refused descriptors, lock, DVB-T and T2, pipe selection, stop, no signal, no firmware, removal and rebinding, isochronous |
-| 3 command line | `probe` and `serve` | refused arguments, no device attached |
+| 3 command line | `probe` and `serve` | refused arguments, no device attached (skipped while a tuner is plugged in) |
 
 The simulation shows that the host code behaves. It says nothing about the real device: the descriptors
 are filled in around what the public log reports, the chips answer only what the drivers ask, and how a
 real demodulator reacts to damaged firmware is not known.
 
-## What only hardware can show
+## On the hardware
 
-- `LibusbTransport` has only refused an absent device: opening, claiming, bulk streaming at multiplex
-  rate and removal are untried.
-- The probe of a real EM28178, its EEPROM and GPIO sequences, and the LNA control.
-- Firmware loading into the real chips, lock on a real multiplex, and how long it takes.
-- Whether the macOS USB stack keeps up with a DVB-T2 multiplex with five buffers of 48 KB.
+A WinTV-soloHD plugged into the Mac through a USB 2.0 hub, with a roof antenna in range of Italian
+DVB-T multiplexes. The firmware files came from LibreELEC/dvb-firmware and stayed on that Mac.
 
-## What to read from Linux with the stick
+| What | Result |
+|---|---|
+| Opening and claiming through libusb | works without a kernel extension or root; 480 Mbps, bulk on interface 0 |
+| Probe | EM28178 identified as `PCTV tripleStick (292e)`, Si2168-D60, Si2157, DVB-T and DVB-T2 offered |
+| Firmware | the demodulator went from its ROM 6.0.1 to 6.0.13 |
+| Lock and stream | UHF multiplexes lock in 0.4 to 2 s and deliver the transport stream; a weak one locks only on some attempts |
+| A whole band scan by [qvntuner](https://github.com/quventv/qvntunerlib) over the bridge | 205 services on 10 DVB-T multiplexes between 546 and 690 MHz; 36 frequencies asked in about 7 minutes, an empty one costing a lock wait for each standard |
+| Status read straight after a tune | refused with `-EIO` while the tune is still configuring the demodulator, then answered; reported only if it lasts |
 
-Plug it into a Linux machine and keep the whole output of each command.
+Not tried: removal during capture, a DVB-T2 multiplex (none is on air here), a long capture, and a
+Mac without the hub.
+
+## What to read from Linux with another unit
+
+A stick that does not behave this way is plugged into a Linux machine, keeping the whole output of
+each command.
 
 | Command | What it answers |
 |---|---|

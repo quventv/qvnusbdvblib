@@ -578,7 +578,8 @@ void Server::follow_tuner()
     }
     else if (!_session->failing_since) {
         _session->failing_since = Clock::now();
-        _log.write(LogLevel::warn, "the tuner did not answer its status");
+        // The demodulator refuses the read while the tune is still configuring it.
+        _log.write(LogLevel::debug, "the tuner did not answer its status yet");
     }
     // One command that times out on a busy machine is not a broken tuner.
     const bool broken = _session->failing_since && Clock::now() - *_session->failing_since >= _options.fault_grace;
@@ -600,6 +601,7 @@ void Server::follow_tuner()
     }
     else if (broken || (late && !_session->demodulator_answered)) {
         // A demodulator that never started is a fault of the tuner, not an empty channel.
+        _log.write(LogLevel::warn, "the tuner did not answer its status");
         _session->state = State::failed;
     }
 
