@@ -3,6 +3,7 @@
 /// The firmware folder against names and files it must refuse. One case per argument.
 
 #include "support/check.hpp"
+#include "support/temporary_folder.hpp"
 
 #include "firmware/directory.hpp"
 
@@ -27,25 +28,22 @@ const qvn::Log quiet(qvn::LogLevel::error);
 /// A folder removed with the case, holding a file one level up that must not be reachable.
 class Folder final {
 public:
-    Folder() : _root(std::filesystem::temp_directory_path() / ("qvnusbdvb-loader-" + std::to_string(::getpid())))
+    Folder()
     {
-        std::filesystem::create_directories(_root / "firmware" / "inner");
+        std::filesystem::create_directories(firmware() / "inner");
         write("outside.fw", "secret");
         write("firmware/inner/nested.fw", "nested");
     }
-    Folder(const Folder&) = delete;
-    Folder& operator=(const Folder&) = delete;
-    ~Folder() { std::filesystem::remove_all(_root); }
 
     void write(const std::string& relative, const std::string& content) const
     {
-        std::ofstream(_root / relative, std::ios::binary) << content;
+        std::ofstream(_root.path() / relative, std::ios::binary) << content;
     }
 
-    [[nodiscard]] std::filesystem::path firmware() const { return _root / "firmware"; }
+    [[nodiscard]] std::filesystem::path firmware() const { return _root.path() / "firmware"; }
 
 private:
-    std::filesystem::path _root;
+    qvn::testing::TemporaryFolder _root{std::filesystem::temp_directory_path() / "qvnusbdvb-loader"};
 };
 
 void reads_a_file()
@@ -97,7 +95,10 @@ std::string absent_read_output(const std::filesystem::path& capture)
     std::fflush(stderr);
     const int kept = ::dup(STDERR_FILENO);
     const int file = ::open(capture.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    ::dup2(file, STDERR_FILENO);
+    if (kept < 0 || file < 0 || ::dup2(file, STDERR_FILENO) < 0) {
+        check(false, "standard error to be captured");
+        return {};
+    }
     std::uint8_t* data = nullptr;
     std::size_t size = 0;
     check(qvn_firmware_read("absent.fw", &data, &size) == QVN_FIRMWARE_ABSENT, "an absent file");

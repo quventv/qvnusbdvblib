@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "support/temporary_folder.hpp"
 #include "support/chips.hpp"
 #include "support/simulated_transport.hpp"
 
@@ -179,24 +180,16 @@ private:
 /// A folder of firmware, removed with the case.
 class FirmwareFolder final {
 public:
-    FirmwareFolder() : _path(std::filesystem::temp_directory_path() / ("qvnusbdvb-firmware-" + std::to_string(::getpid())))
-    {
-        std::filesystem::create_directory(_path);
-    }
-    FirmwareFolder(const FirmwareFolder&) = delete;
-    FirmwareFolder& operator=(const FirmwareFolder&) = delete;
-    ~FirmwareFolder() { std::filesystem::remove_all(_path); }
-
-    [[nodiscard]] const std::filesystem::path& path() const { return _path; }
+    [[nodiscard]] const std::filesystem::path& path() const { return _folder.path(); }
 
     void write(std::span<const std::uint8_t> content) const
     {
-        std::ofstream(_path / demodulator_firmware, std::ios::binary)
+        std::ofstream(path() / demodulator_firmware, std::ios::binary)
             .write(reinterpret_cast<const char*>(content.data()), static_cast<std::streamsize>(content.size()));
     }
 
 private:
-    std::filesystem::path _path;
+    TemporaryFolder _folder{std::filesystem::temp_directory_path() / "qvnusbdvb-firmware"};
 };
 
 }  // namespace qvn::testing

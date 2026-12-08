@@ -4,6 +4,7 @@
 
 #include "support/bridge_client.hpp"
 #include "support/check.hpp"
+#include "support/temporary_folder.hpp"
 
 #include "bridge/server.hpp"
 
@@ -30,6 +31,7 @@ using qvn::bridge::Signal;
 using qvn::bridge::TunerError;
 using qvn::testing::BridgeClient;
 using qvn::testing::check;
+using qvn::testing::eventually;
 
 namespace {
 
@@ -103,15 +105,10 @@ private:
 /// A folder for the socket, removed with the case. Short, because socket paths are.
 class Folder final {
 public:
-    Folder() : _path("/tmp/qvnb-" + std::to_string(::getpid())) { std::filesystem::create_directory(_path); }
-    Folder(const Folder&) = delete;
-    Folder& operator=(const Folder&) = delete;
-    ~Folder() { std::filesystem::remove_all(_path); }
-
-    [[nodiscard]] std::filesystem::path socket() const { return _path / "bridge.sock"; }
+    [[nodiscard]] std::filesystem::path socket() const { return _folder.path() / "bridge.sock"; }
 
 private:
-    std::filesystem::path _path;
+    qvn::testing::TemporaryFolder _folder{"/tmp/qvnb"};
 };
 
 /// A server running on its own thread over a scripted tuner.
@@ -163,18 +160,6 @@ json ask(BridgeClient& control, const json& request)
 json tune_message(std::uint32_t frequency = 498'000'000)
 {
     return {{"id", 7}, {"command", "tune"}, {"delivery_system", "DVBT"}, {"frequency_hz", frequency}, {"bandwidth_hz", 8'000'000}};
-}
-
-bool eventually(const std::function<bool()>& condition)
-{
-    const auto limit = std::chrono::steady_clock::now() + 10s;
-    while (!condition()) {
-        if (std::chrono::steady_clock::now() > limit) {
-            return false;
-        }
-        std::this_thread::sleep_for(1ms);
-    }
-    return true;
 }
 
 void openings()

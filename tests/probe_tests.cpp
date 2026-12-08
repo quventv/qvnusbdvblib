@@ -5,6 +5,7 @@
 #include <qvnusbdvb/kernel.h>
 
 #include "kernel/solohd_chips.h"
+#include "support/check.hpp"
 #include "support/chips.hpp"
 
 #include <algorithm>
@@ -12,15 +13,14 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
-#include <functional>
+#include <format>
 #include <map>
-#include <print>
 #include <span>
 #include <string_view>
 
 namespace {
 
+using qvn::testing::check;
 using qvn::testing::Chip;
 using qvn::testing::demodulator_address;
 using qvn::testing::FailingChip;
@@ -69,29 +69,31 @@ private:
 };
 
 /// em28xx lists the identifier of the WinTV-soloHD.
-bool claims_solohd()
+void claims_solohd()
 {
     const char* driver = qvn_usb_driver_for(0x2040, 0x8268);
-    return driver != nullptr && std::string_view(driver) == "em28xx";
+    check(driver != nullptr && std::string_view(driver) == "em28xx", "em28xx to claim the device");
 }
 
 /// No driver claims a device it does not list.
-bool ignores_strangers()
+void ignores_strangers()
 {
     // The all zero pair is the shape of the entry that ends a device table.
-    return qvn_usb_driver_for(0, 0) == nullptr && qvn_usb_driver_for(0x2040, 0) == nullptr
-        && qvn_usb_driver_for(0, 0x8268) == nullptr && qvn_usb_driver_for(0x05ac, 0x8268) == nullptr;
+    check(qvn_usb_driver_for(0, 0) == nullptr, "no driver for the pair that ends a table");
+    check(qvn_usb_driver_for(0x2040, 0) == nullptr, "no driver for the vendor alone");
+    check(qvn_usb_driver_for(0, 0x8268) == nullptr, "no driver for the product alone");
+    check(qvn_usb_driver_for(0x05ac, 0x8268) == nullptr, "no driver for the product of another vendor");
 }
 
 /// A demodulator that does not acknowledge is refused.
-bool empty_bus()
+void empty_bus()
 {
     ScriptedBus bus;
-    return bus.attach() == QVN_ATTACH_NO_DEMODULATOR;
+    check(bus.attach() == QVN_ATTACH_NO_DEMODULATOR, "no demodulator on an empty bus");
 }
 
 /// A demodulator that never answers is given up after the driver's timeout.
-bool silent_demodulator()
+void silent_demodulator()
 {
     SilentChip demodulator;
     ScriptedBus bus;
@@ -100,40 +102,41 @@ bool silent_demodulator()
     const qvn_attach reached = bus.attach();
     const auto waited = std::chrono::steady_clock::now() - started;
     // si2168 polls for 140 ms before giving up: a broken shim clock returns at once or never.
-    std::println("waited {} ms over {} reads", std::chrono::duration_cast<std::chrono::milliseconds>(waited).count(), demodulator.reads);
-    return reached == QVN_ATTACH_NO_DEMODULATOR && demodulator.reads > 1
-        && waited >= std::chrono::milliseconds(130) && waited < std::chrono::seconds(5);
+    check(reached == QVN_ATTACH_NO_DEMODULATOR && demodulator.reads > 1, "the silent chip to be polled and refused");
+    check(waited >= std::chrono::milliseconds(130) && waited < std::chrono::seconds(5),
+          std::format("the driver's own timeout, got {} ms over {} reads",
+                      std::chrono::duration_cast<std::chrono::milliseconds>(waited).count(), demodulator.reads));
 }
 
 /// The error bit of the command protocol stops the probe at the first answer.
-bool failing_demodulator()
+void failing_demodulator()
 {
     FailingChip demodulator;
     ScriptedBus bus;
     bus.place(demodulator_address, demodulator);
-    return bus.attach() == QVN_ATTACH_NO_DEMODULATOR && demodulator.reads == 1;
+    check(bus.attach() == QVN_ATTACH_NO_DEMODULATOR && demodulator.reads == 1, "a refusal at the first answer");
 }
 
 /// A part revision si2168 does not know is refused.
-bool unknown_demodulator()
+void unknown_demodulator()
 {
     ReadyChip demodulator(no_such_part);
     ScriptedBus bus;
     bus.place(demodulator_address, demodulator);
-    return bus.attach() == QVN_ATTACH_NO_DEMODULATOR;
+    check(bus.attach() == QVN_ATTACH_NO_DEMODULATOR, "an unknown revision to be refused");
 }
 
 /// The demodulator attaches and the absent tuner behind it is refused.
-bool demodulator_alone()
+void demodulator_alone()
 {
     ReadyChip demodulator(si2168_b40);
     ScriptedBus bus;
     bus.place(demodulator_address, demodulator);
-    return bus.attach() == QVN_ATTACH_NO_TUNER;
+    check(bus.attach() == QVN_ATTACH_NO_TUNER, "the absent tuner to be refused");
 }
 
 /// Both chips attach and release, repeatedly.
-bool both_chips()
+void both_chips()
 {
     ReadyChip demodulator(si2168_b40);
     ReadyChip tuner({});
@@ -143,38 +146,24 @@ bool both_chips()
     // Attaching again and again shows that a release leaves nothing behind.
     constexpr int rounds = 50;
     for (int round = 0; round < rounds; ++round) {
-        if (bus.attach() != QVN_ATTACH_COMPLETE) {
-            std::println("round {} did not attach", round);
-            return false;
-        }
+        check(bus.attach() == QVN_ATTACH_COMPLETE, std::format("both chips to attach in round {}", round));
     }
-    return tuner.reads == rounds;
+    check(tuner.reads == rounds, "the tuner to be asked once a round");
 }
-
-const std::map<std::string_view, std::function<bool()>> cases{
-    {"claims_solohd", claims_solohd},
-    {"ignores_strangers", ignores_strangers},
-    {"empty_bus", empty_bus},
-    {"silent_demodulator", silent_demodulator},
-    {"failing_demodulator", failing_demodulator},
-    {"unknown_demodulator", unknown_demodulator},
-    {"demodulator_alone", demodulator_alone},
-    {"both_chips", both_chips},
-};
 
 }  // namespace
 
 int main(int argc, char* argv[])
 {
-    const auto chosen = argc == 2 ? cases.find(argv[1]) : cases.end();
-    if (chosen == cases.end()) {
-        std::println(stderr, "usage: qvnusbdvb_tests <case>");
-        return 2;
-    }
     qvn_kernel_start(nullptr);
-    if (!chosen->second()) {
-        std::println(stderr, "failed: {}", argv[1]);
-        return 1;
-    }
-    return 0;
+    return qvn::testing::run_case(argc, argv, {
+        {"claims_solohd", claims_solohd},
+        {"ignores_strangers", ignores_strangers},
+        {"empty_bus", empty_bus},
+        {"silent_demodulator", silent_demodulator},
+        {"failing_demodulator", failing_demodulator},
+        {"unknown_demodulator", unknown_demodulator},
+        {"demodulator_alone", demodulator_alone},
+        {"both_chips", both_chips},
+    });
 }

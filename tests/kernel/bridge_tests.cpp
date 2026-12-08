@@ -24,6 +24,7 @@
 
 using namespace std::chrono_literals;
 using qvn::testing::check;
+using qvn::testing::eventually;
 using qvn::testing::command_crc;
 using qvn::testing::demodulator_firmware;
 using qvn::testing::Em28178;
@@ -59,18 +60,6 @@ struct Rig {
 bool is(int error, std::string_view name)
 {
     return qvn_harness_errno(error) == name;
-}
-
-bool eventually(const std::function<bool()>& condition)
-{
-    const auto limit = std::chrono::steady_clock::now() + 5s;
-    while (!condition()) {
-        if (std::chrono::steady_clock::now() > limit) {
-            return false;
-        }
-        std::this_thread::sleep_for(1ms);
-    }
-    return true;
 }
 
 void registers()

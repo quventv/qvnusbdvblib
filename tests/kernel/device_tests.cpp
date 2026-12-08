@@ -27,6 +27,7 @@ using qvn::bridge::Signal;
 using qvn::bridge::TuneRequest;
 using qvn::bridge::TunerError;
 using qvn::testing::check;
+using qvn::testing::eventually;
 using qvn::testing::Em28178;
 using qvn::testing::SimulatedDemodulator;
 using qvn::testing::SimulatedTransport;
@@ -89,19 +90,6 @@ private:
 std::string describe(const std::expected<Signal, TunerError>& reception)
 {
     return reception ? "signal " + std::to_string(static_cast<int>(*reception)) : "error " + std::to_string(static_cast<int>(reception.error()));
-}
-
-/// Calls until a condition holds, at most for ten seconds.
-bool eventually(const std::function<bool()>& condition)
-{
-    const auto limit = std::chrono::steady_clock::now() + 10s;
-    while (!condition()) {
-        if (std::chrono::steady_clock::now() > limit) {
-            return false;
-        }
-        std::this_thread::sleep_for(2ms);
-    }
-    return true;
 }
 
 bool locks(KernelTuner& tuner)

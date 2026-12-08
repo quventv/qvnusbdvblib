@@ -5,12 +5,14 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <map>
 #include <print>
 #include <source_location>
 #include <string_view>
+#include <thread>
 
 namespace qvn::testing {
 
@@ -27,6 +29,23 @@ inline void check(bool condition, std::string_view what, std::source_location wh
         std::println(stderr, "{}:{}: expected {}", where.file_name(), where.line(), what);
         case_holds = false;
     }
+}
+
+/// Asks until something holds.
+/// @param condition What to wait for.
+/// @param within How long to wait; only a case that is failing spends it.
+/// @return True once the condition holds, false when the time passes first.
+[[nodiscard]] inline bool eventually(const std::function<bool()>& condition,
+                                     std::chrono::milliseconds within = std::chrono::seconds(10))
+{
+    const auto limit = std::chrono::steady_clock::now() + within;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() > limit) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
 }
 
 /// Runs the case the command line names.
