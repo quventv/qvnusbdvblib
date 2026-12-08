@@ -36,6 +36,9 @@ build/qvnusbdvb probe
 build/qvnusbdvb serve --socket /tmp/qvnusbdvb.sock --firmware <folder>
 ```
 
+`bash cmake/build-macos.sh <revision> <empty folder>` builds the program as one file with libusb inside,
+beside its licence and corresponding source, for a package that distributes it.
+
 The repository contains no tuner firmware.
 
 ## Documentation

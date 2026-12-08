@@ -36,6 +36,8 @@ struct ServerOptions {
     std::size_t stream_backlog = 4U * 1024U * 1024U;
     /// How long the status of a tuned tuner must keep failing before the session is given up.
     std::chrono::milliseconds fault_grace{2'000};
+    /// Whether serving ends once the device is gone and its client has been told, for a supervisor to start again.
+    bool ends_with_device = false;
 };
 
 /// Serves one tuner on a Unix domain socket.
@@ -57,9 +59,9 @@ public:
     Server& operator=(const Server&) = delete;
     ~Server();
 
-    /// Serves until asked to stop, then stops the tuner.
+    /// Serves until asked to stop or, where the options say so, until the device is gone; then stops the tuner.
     /// @param stop The request to stop, honoured within a few milliseconds.
-    /// @return True when it ended on request; false when it could not go on serving.
+    /// @return True when it ended as asked; false when it could not go on serving.
     bool run(const std::stop_token& stop);
 
 private:

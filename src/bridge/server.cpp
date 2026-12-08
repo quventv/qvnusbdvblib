@@ -317,7 +317,11 @@ Server::~Server()
 bool Server::run(const std::stop_token& stop)
 {
     bool serving = true;
-    while (serving && !stop.stop_requested()) {
+    // The client reads that the device is gone before the server ends.
+    const auto gone = [&] {
+        return _options.ends_with_device && _session->state == State::removed && (!_control || _control->backlog() == 0);
+    };
+    while (serving && !stop.stop_requested() && !gone()) {
         std::vector<pollfd> watched{{_listener, POLLIN, 0}};
         const auto watch = [&](const Connection* connection) {
             if (connection != nullptr) {

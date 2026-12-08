@@ -23,6 +23,18 @@ endif()
 find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(libusb REQUIRED IMPORTED_TARGET libusb-1.0>=1.0.30)
+option(QVN_STATIC_LIBUSB "Link libusb into the program, so that it travels as one file" OFF)
+if(QVN_STATIC_LIBUSB)
+    find_library(libusb_archive libusb-1.0.a HINTS ${libusb_LIBRARY_DIRS} REQUIRED NO_DEFAULT_PATH)
+    add_library(qvnusb INTERFACE)
+    target_include_directories(qvnusb SYSTEM INTERFACE ${libusb_INCLUDE_DIRS})
+    # What pkg-config names for a static link, less the library itself.
+    set(libusb_system ${libusb_STATIC_LDFLAGS})
+    list(FILTER libusb_system EXCLUDE REGEX "^(-L.*|-lusb-1\\.0)$")
+    target_link_libraries(qvnusb INTERFACE ${libusb_archive} ${libusb_system})
+else()
+    add_library(qvnusb ALIAS PkgConfig::libusb)
+endif()
 
 include(FetchContent)
 FetchContent_Declare(nlohmann_json
@@ -37,7 +49,7 @@ add_library(qvnhost STATIC
     src/usb/port.cpp
     src/usb/transport.cpp src/usb_bus.cpp)
 target_include_directories(qvnhost PUBLIC include src)
-target_link_libraries(qvnhost PUBLIC PkgConfig::libusb Threads::Threads PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(qvnhost PUBLIC qvnusb Threads::Threads PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(qvnsimulation STATIC tests/support/simulated_transport.cpp)
 target_include_directories(qvnsimulation PUBLIC tests)
@@ -76,7 +88,7 @@ if(BUILD_TESTING)
         the_loader_follows_the_log_level)
     qvn_cases(server qvnusbdvb_server_tests
         openings refused_requests refused_tunes oversized_message tune_lock_and_stream no_signal_then_lock_then_loss
-        tuner_that_does_not_start removal reading_that_fails measures_while_tuned
+        tuner_that_does_not_start removal reading_that_fails measures_while_tuned ends_with_its_device
         passing_and_lasting_status_faults slow_stream_client
         stream_close_reasons client_that_leaves silent_connections socket_files a_run_that_cannot_wait)
 endif()

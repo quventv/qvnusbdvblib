@@ -22,6 +22,7 @@ qvnusbdvb serve --socket <path> [--firmware <folder>] [--log trace|debug|info|wa
 | Lock | `<path>.lock`, held while a server lives and left behind; a second server on the same path is refused |
 | End | `SIGINT` or `SIGTERM`; the socket file is removed |
 | Exit status | 0 ended on request, 2 command line, USB or socket failure, 4 no supported tuner, 5 tuner unusable |
+| `--child <pid>` | the driver of a supervising program: it ends, with status 0, once that process ends or once the device is gone and its client has been told |
 
 One process serves one tuner. There is a server for macOS only: the protocol has no Windows transport, and
 on Linux the kernel drivers are used directly.

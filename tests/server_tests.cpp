@@ -365,6 +365,26 @@ void measures_while_tuned()
     check(!status().contains("strength_mdbm"), "no measure after the stop");
 }
 
+void ends_with_its_device()
+{
+    Folder folder;
+    ScriptedTuner tuner;
+    auto listening = Server::listen(quiet, tuner, ServerOptions{.socket = folder.socket(), .ends_with_device = true});
+    check(listening.has_value(), "the server to listen");
+    std::atomic<int> ended = -1;
+    std::jthread thread([&](const std::stop_token& stop) { ended = (*listening)->run(stop) ? 1 : 0; });
+    BridgeClient control(folder.socket());
+    control.send(json{{"protocol", 2}, {"role", "control"}});
+    check(control.receive().has_value(), "the opening");
+    tuner.signal_error = static_cast<int>(TunerError::removed);
+    check(ask(control, tune_message()).value("ok", false), "the tune");
+    check(control.receive_until("state", "removed").has_value(), "the client to be told before the server ends");
+    for (int turn = 0; turn < 200 && ended < 0; ++turn) {
+        std::this_thread::sleep_for(10ms);
+    }
+    check(ended == 1, "serving to end as asked once the device is gone");
+}
+
 void passing_and_lasting_status_faults()
 {
     const qvn::Log warnings(qvn::LogLevel::warn);
@@ -572,6 +592,7 @@ int main(int argc, char* argv[])
         {"removal", removal},
         {"reading_that_fails", reading_that_fails},
         {"measures_while_tuned", measures_while_tuned},
+        {"ends_with_its_device", ends_with_its_device},
         {"passing_and_lasting_status_faults", passing_and_lasting_status_faults},
         {"slow_stream_client", slow_stream_client},
         {"stream_close_reasons", stream_close_reasons},

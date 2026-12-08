@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Builds qvnusbdvb for distribution: one file with libusb inside, its licence and its corresponding source.
+#
+# bash cmake/build-macos.sh <source revision> <empty work folder>
+#
+# The output is <work folder>/driver. MACOSX_DEPLOYMENT_TARGET is the oldest system claimed; it cannot be older
+# than what the libusb of the builder requires. The program is left for the packager that ships it to sign.
+set -euo pipefail
+
+revision=${1:?Expected full source revision}
+work=${2:?Expected an empty work folder}
+root=$(cd "$(dirname "$0")/.." && pwd)
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-26.0}
+
+[[ "$(git -C "$root" rev-parse HEAD)" == "$revision" ]]
+[[ -z "$(git -C "$root" status --porcelain)" ]]
+mkdir -p "$work"
+[[ -z "$(ls -A "$work")" ]]
+work=$(cd "$work" && pwd)
+
+cmake -S "$root" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DQVN_STATIC_LIBUSB=ON
+cmake --build "$work/build" 2>&1 | tee "$work/build.log"
+if grep -q "was built for newer 'macOS' version" "$work/build.log"; then
+    echo "libusb was built for a newer system than the program claims" >&2
+    exit 1
+fi
+ctest --test-dir "$work/build" --output-on-failure --timeout 90 -j 4
+
+driver="$work/driver"
+mkdir -p "$driver" "$work/source/qvnusbdvb" "$work/source/upstream"
+cp "$work/build/qvnusbdvb" "$driver/qvnusbdvb"
+strip -x "$driver/qvnusbdvb"
+cp "$root/LICENSE" "$driver/LICENSE"
+# The program may name no library but the system's.
+if otool -L "$driver/qvnusbdvb" | tail -n +2 | grep -vq -e '/usr/lib/' -e '/System/Library/'; then
+    echo "The program refers to a library of the builder" >&2
+    exit 1
+fi
+
+# Corresponding source: this repository, the upstream files compiled with it and the libusb release linked in.
+git -C "$root" archive "$revision" | tar -x -C "$work/source/qvnusbdvb"
+cp -R "$work/build/upstream/media_tree" "$work/build/upstream/webcamd" "$work/source/upstream/"
+rm -rf "$work/source/upstream/media_tree/.git" "$work/source/upstream/webcamd/.git"
+libusb=$(pkg-config --modversion libusb-1.0)
+curl -fsSL -o "$work/source/upstream/libusb-$libusb.tar.bz2" \
+    "https://github.com/libusb/libusb/releases/download/v$libusb/libusb-$libusb.tar.bz2"
+tar -czf "$driver/qvnusbdvb-source.tar.gz" -C "$work/source" qvnusbdvb upstream
+"$driver/qvnusbdvb" probe
