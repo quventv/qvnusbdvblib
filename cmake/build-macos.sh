@@ -57,4 +57,7 @@ cp -R "$work/build/upstream/media_tree" "$work/build/upstream/webcamd" "$work/so
 rm -rf "$work/source/upstream/media_tree/.git" "$work/source/upstream/webcamd/.git"
 cp "$work/libusb/libusb-$libusb/COPYING" "$driver/libusb-COPYING"
 tar -czf "$driver/qvnusbdvb-source.tar.gz" -C "$work/source" qvnusbdvb upstream
-"$driver/qvnusbdvb" probe
+# The stripped program lists the bus; 4 means it claimed no tuner, which a builder need not have.
+probe=0
+"$driver/qvnusbdvb" probe || probe=$?
+[[ $probe -eq 0 || $probe -eq 4 ]]
