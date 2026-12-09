@@ -2,6 +2,11 @@
 
 All notable changes to qvnusbdvb are documented in this file. Versions follow Semantic Versioning. The bridge protocol keeps its own version number.
 
+## [0.1.3] - 2026-12-09
+
+### Fixed
+- Build the macOS distribution for the architecture of the builder and refuse a libusb or program built for another one.
+
 ## [0.1.2] - 2026-12-09
 
 ### Fixed

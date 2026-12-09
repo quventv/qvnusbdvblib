@@ -11,6 +11,9 @@ revision=${1:?Expected full source revision}
 work=${2:?Expected an empty work folder}
 root=$(cd "$(dirname "$0")/.." && pwd)
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
+# The machine the program is built for. A compiler left to its default can differ from it under Rosetta.
+arch=$(uname -m)
+[[ $arch == arm64 || $arch == x86_64 ]] || { echo "Unsupported machine $arch" >&2; exit 2; }
 # A package manager's copy of libusb claims the builder's own system.
 libusb=1.0.30
 libusb_sha256=fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
@@ -27,10 +30,22 @@ curl -fsSL -o "$archive" "https://github.com/libusb/libusb/releases/download/v$l
 echo "$libusb_sha256  $archive" | shasum -a 256 -c -
 tar -xjf "$archive" -C "$work/libusb"
 (cd "$work/libusb/libusb-$libusb" && ./configure --prefix="$work/libusb/prefix" --disable-shared --enable-static \
+    CC="/usr/bin/cc -arch $arch" CXX="/usr/bin/c++ -arch $arch" \
     && make -j"$(sysctl -n hw.ncpu)" && make install) > "$work/libusb.log" 2>&1
+# Fails on a file of another architecture, which a linker may accept without notice.
+require_arch() {
+    for file in "$@"; do
+        if [[ "$(lipo -archs "$file")" != "$arch" ]]; then
+            echo "$file is not built for $arch" >&2
+            exit 1
+        fi
+    done
+}
+require_arch "$work/libusb/prefix/lib/libusb-1.0.a"
 export PKG_CONFIG_PATH="$work/libusb/prefix/lib/pkgconfig"
 
-cmake -S "$root" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DQVN_STATIC_LIBUSB=ON
+cmake -S "$root" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DQVN_STATIC_LIBUSB=ON \
+    -DCMAKE_OSX_ARCHITECTURES="$arch"
 cmake --build "$work/build" 2>&1 | tee "$work/build.log"
 if grep -q "was built for newer 'macOS' version" "$work/build.log"; then
     echo "A part of the program was built for a newer system than it claims" >&2
@@ -42,6 +57,7 @@ driver="$work/driver"
 mkdir -p "$driver" "$work/source/qvnusbdvb"
 cp "$work/build/qvnusbdvb" "$driver/qvnusbdvb"
 strip -x "$driver/qvnusbdvb"
+require_arch "$driver/qvnusbdvb"
 cp "$root/LICENSE" "$driver/LICENSE"
 # The parts taken from webcamd ask for their notice beside the program, not only in its source.
 cp "$root/LICENSES/webcamd.txt" "$driver/webcamd.txt"
