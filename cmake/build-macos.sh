@@ -23,6 +23,7 @@ libusb_sha256=fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
 mkdir -p "$work"
 [[ -z "$(ls -A "$work")" ]]
 work=$(cd "$work" && pwd)
+jobs=$(sysctl -n hw.ncpu)
 
 mkdir -p "$work/source/upstream" "$work/libusb"
 archive="$work/source/upstream/libusb-$libusb.tar.bz2"
@@ -31,7 +32,7 @@ echo "$libusb_sha256  $archive" | shasum -a 256 -c -
 tar -xjf "$archive" -C "$work/libusb"
 (cd "$work/libusb/libusb-$libusb" && ./configure --prefix="$work/libusb/prefix" --disable-shared --enable-static \
     CC="/usr/bin/cc -arch $arch" CXX="/usr/bin/c++ -arch $arch" \
-    && make -j"$(sysctl -n hw.ncpu)" && make install) > "$work/libusb.log" 2>&1
+    && make -j"$jobs" && make install) > "$work/libusb.log" 2>&1
 # Fails on a file of another architecture, which a linker may accept without notice.
 require_arch() {
     for file in "$@"; do
@@ -51,7 +52,7 @@ if grep -q "was built for newer 'macOS' version" "$work/build.log"; then
     echo "A part of the program was built for a newer system than it claims" >&2
     exit 1
 fi
-ctest --test-dir "$work/build" --output-on-failure --timeout 90 -j 4
+ctest --test-dir "$work/build" --output-on-failure --timeout 90 -j "$jobs"
 
 driver="$work/driver"
 mkdir -p "$driver" "$work/source/qvnusbdvb"
