@@ -1,10 +1,10 @@
 # Tests
 
-`ctest --test-dir build` runs 111 cases on macOS: 67 of the portable part and 44 of the part that hosts the drivers. Each case is a test of its own, named `<suite>.<case>`, with a timeout of 60 seconds unless the table says otherwise.
+`ctest --test-dir build` runs 111 cases on macOS: 67 of the portable part and 44 of the part that hosts the drivers. Each case is a test of its own, named `<suite>.<case>`, with a timeout of 60 seconds, 30 for two cases of the command line and 90 for the architecture checks.
 
 | Suite | Program | Cases | What it checks | Needs the drivers |
 |---|---|---|---|---|
-| `transport` | `qvnusbdvb_transport_tests` | 16 | Control, bulk and isochronous transfers over the simulated and the libusb transport: completions on their own thread, resubmission, cancellation, stalls, removal and return, destruction with transfers under way. | no |
+| `transport` | `qvnusbdvb_transport_tests` | 16 | Control and isochronous transfers on the simulated transport, and one case against libusb: completions on their own thread, resubmission, cancellation, stalls, removal and return, destruction with transfers under way. | no |
 | `bring_up` | `qvnusbdvb_bring_up_tests` | 4 | Waiting for a device that loads its firmware and appears again, and refusing a second tuner that was already attached. | no |
 | `firmware` | `qvnusbdvb_firmware_tests` | 5 | Reading from the firmware folder only: names that leave it, unusable files, absent files. | no |
 | `server` | `qvnusbdvb_server_tests` | 29 | The socket server and bridge protocols 2 and 3: openings, refused requests and tunes, states and events, removal, the slow stream client, socket files, capabilities, DVB-C tunes and the quality of reception. | no |
