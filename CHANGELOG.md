@@ -2,11 +2,13 @@
 
 All notable changes to qvnusbdvb are documented in this file. Versions follow Semantic Versioning. The bridge protocol keeps its own version number.
 
-## [Unreleased]
+## [0.2.1] - 2026-12-10
 
 ### Changed
 - Build the C++ of the project as C++23 on every compiler, where it was built as C++26 when the compiler offered it.
 - Build the C files of the project as C23 always, and remove the option QVN_OWN_C_STANDARD that returned them to C11; the imported Linux and webcamd code stays C11.
+- Write the README again from the sources: the status, the requirements, the options, the commands with their exit statuses, the socket, the firmware and the distribution build.
+- Add a page that lists the suites of tests, what each checks and which cases do not run on macOS.
 
 ## [0.2.0] - 2026-12-10
 

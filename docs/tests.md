@@ -22,6 +22,6 @@ The portable suites need only libusb and the simulated transport, so they build 
 |---|---|
 | The 44 cases that need the drivers (`probe`, `bridge`, `device` and the four CLI tests), under `QVN_SANITIZE=thread` | The thread sanitizer leaves the drivers out because the kernel shim has its own locking. A thread-sanitizer run on macOS covers the 67 portable cases. |
 | `serve_without_a_device` | It skips itself when `probe` finds a tuner, since a machine with a tuner would serve until stopped. |
-| All 111 cases on an Intel Mac | The distribution build for x86_64 is made under Rosetta, and its suite has not been run for version 0.2.0. |
+| The 44 cases that need the drivers, on an Intel Mac | The distribution build for x86_64 is made under Rosetta, and only the 67 portable cases have been run on it for version 0.2.1. |
 | Any case with a real tuner | No suite opens one. The hardware measurements were taken by hand and are in [macos-feasibility.md](macos-feasibility.md#on-the-hardware). |
 | The macOS job of the CI | It runs only when started by hand, under the address and undefined sanitizers. The hosted job of every push is the Linux one, which runs the 67 portable cases under the thread sanitizer and under the address and undefined sanitizers, five times each until one fails. |
