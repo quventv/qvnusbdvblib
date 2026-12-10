@@ -36,6 +36,12 @@ struct qvn_device *qvn_device_bind(struct qvn_usb_transport *transport, const st
     int candidate);
 
 /**
+ * @param device The binding.
+ * @return The name of the driver the device is bound to.
+ */
+const char *qvn_device_driver(const struct qvn_device *device);
+
+/**
  * Runs the driver's disconnect, as when the device is unplugged, and releases the binding. Every tuner
  * opened on the device must be closed first.
  *

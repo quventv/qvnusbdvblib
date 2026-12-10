@@ -27,14 +27,17 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The configuration step downloads Linux, webcamd and nlohmann/json at fixed versions into the build folder. `-DQVN_SANITIZE=address,undefined` or `thread` builds with sanitizers; the thread sanitizer leaves the drivers out.
+The configuration step downloads Linux, webcamd and nlohmann/json at fixed versions into the build folder. The C files of the project build as C11; `-DQVN_OWN_C_STANDARD=23` builds them as C23, and the imported Linux code stays C11. `-DQVN_SANITIZE=address,undefined` or `thread` builds with sanitizers; the thread sanitizer leaves the drivers out.
 
 ## Usage
 
 ```sh
+build/qvnusbdvb devices
 build/qvnusbdvb probe
 build/qvnusbdvb serve --socket /tmp/qvnusbdvb.sock --firmware <folder>
 ```
+
+`devices` lists, with nothing attached, the USB identifiers the hosted drivers list and the driver of each; `probe` lists the attached devices a driver claims.
 
 `bash cmake/build-macos.sh <revision> <empty folder>` builds the program as one file with libusb inside,
 beside its licence and corresponding source, for a package that distributes it.

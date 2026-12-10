@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /// @file
 /// `qvnusbdvb probe` says which attached devices the hosted drivers claim.
+/// `qvnusbdvb devices` lists the devices the hosted drivers could claim, from their tables, with nothing attached.
 /// `qvnusbdvb serve` binds the first claimed device, following one that loads its firmware and appears again,
 /// and serves its tuner on a local socket; with `--child` it
 /// ends with the process named and with the device. Once clients can connect it writes one line on standard
@@ -42,6 +43,8 @@ namespace {
 /// What the command line asks for.
 struct Options {
     bool serve = false;
+    /// Whether to list the devices the drivers support rather than the attached ones.
+    bool supported = false;
     qvn::LogLevel threshold = qvn::LogLevel::warn;
     const char* firmware = nullptr;
     std::filesystem::path socket;
@@ -57,10 +60,11 @@ std::optional<Options> parse(std::span<char* const> arguments)
     }
     Options options;
     const std::string_view command = arguments[1];
-    if (command != "probe" && command != "serve") {
+    if (command != "probe" && command != "serve" && command != "devices") {
         return std::nullopt;
     }
     options.serve = command == "serve";
+    options.supported = command == "devices";
     for (std::size_t index = 2; index < arguments.size(); index += 2) {
         const std::string_view name = arguments[index];
         if (name == "--log") {
@@ -159,6 +163,20 @@ std::vector<qvn::UsbDevice> claimed_devices(const qvn::Log& log, std::span<const
     return claimed;
 }
 
+/// Writes one line for each device the hosted drivers list, then how many there are.
+/// @return Zero.
+int list_supported()
+{
+    std::size_t count = 0;
+    qvn_supported_device device{};
+    while (qvn_usb_supported(count, &device) != 0) {
+        std::println("{:04x}:{:04x} is listed by {}", device.vendor, device.product, device.driver);
+        ++count;
+    }
+    std::println("{} device(s) listed", count);
+    return 0;
+}
+
 /// Binds a claimed device and serves it until the process is told to end.
 int serve(const qvn::Log& log, const Options& options, const qvn::UsbBus& bus, std::span<const qvn::UsbDevice> claimed)
 {
@@ -211,6 +229,7 @@ int main(int argc, char* argv[])
     const auto options = parse(std::span<char* const>(argv, static_cast<std::size_t>(argc)));
     if (!options) {
         std::println(stderr, "usage: qvnusbdvb probe [--firmware <existing folder>] [--log trace|debug|info|warn|error]");
+        std::println(stderr, "       qvnusbdvb devices [--log <level>]");
         std::println(stderr, "       qvnusbdvb serve --socket <path> [--firmware <existing folder>] [--child <parent pid>] [--log <level>]");
         return 2;
     }
@@ -227,6 +246,9 @@ int main(int argc, char* argv[])
     qvn::set_firmware_log_threshold(options->threshold);
     qvn::set_kernel_log_threshold(options->threshold);
     qvn_kernel_start(options->firmware);
+    if (options->supported) {
+        return list_supported();
+    }
 
     const auto bus = qvn::UsbBus::open(log);
     if (!bus) {

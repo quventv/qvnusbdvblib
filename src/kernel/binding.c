@@ -54,6 +54,12 @@ qvn_device_bind(struct qvn_usb_transport *transport, const struct qvn_usb_descri
 	return (device);
 }
 
+const char *
+qvn_device_driver(const struct qvn_device *device)
+{
+	return (device->driver->name);
+}
+
 void
 qvn_device_unbind(struct qvn_device *device)
 {

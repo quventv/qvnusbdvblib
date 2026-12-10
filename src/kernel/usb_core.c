@@ -261,6 +261,33 @@ qvn_usb_driver_for(uint16_t vendor, uint16_t product)
 	return (driver == NULL ? NULL : driver->name);
 }
 
+int
+qvn_usb_supported(size_t index, struct qvn_supported_device *device)
+{
+	const struct usb_driver *driver;
+	const struct usb_device_id *id;
+	size_t seen = 0;
+	int found = 0;
+
+	atomic_lock();
+	LIST_FOREACH(driver, &qvn_usb_drivers, linux_driver_list) {
+		/* A table ends with an entry that asks to match nothing; only a whole device is listed. */
+		for (id = driver->id_table; !found && id != NULL && id->match_flags != 0; id++) {
+			if ((id->match_flags & USB_DEVICE_ID_MATCH_DEVICE) != USB_DEVICE_ID_MATCH_DEVICE)
+				continue;
+			if (seen++ == index) {
+				device->vendor = id->idVendor;
+				device->product = id->idProduct;
+				device->driver = driver->name;
+				found = 1;
+			}
+		}
+		if (found)
+			break;
+	}
+	atomic_unlock();
+	return (found);
+}
 /* The errno a call answers when it cannot be carried out. */
 static int
 qvn_errno_of_call(enum qvn_usb_status status)

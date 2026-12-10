@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 cmake_minimum_required(VERSION 3.31)
-project(qvnusbdvb VERSION 0.1.3 LANGUAGES C CXX)
+project(qvnusbdvb VERSION 0.2.0 LANGUAGES C CXX)
 
 set(QVN_SANITIZE "" CACHE STRING "Sanitizers for every target: address,undefined or thread")
 
+# The imported Linux code is C11; our own C files may be built as another standard (23) with QVN_OWN_C_STANDARD.
+set(QVN_OWN_C_STANDARD "" CACHE STRING "C standard of the C files this project wrote (for example 23); empty keeps C11")
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 # C++26 where the compiler offers it, C++23 otherwise.
@@ -99,7 +101,9 @@ if(BUILD_TESTING)
         removed_while_nothing_is_tuned only_what_the_tuner_receives
         a_supervised_server_ends_with_an_idle_device
         passing_and_lasting_status_faults slow_stream_client
-        stream_close_reasons client_that_leaves silent_connections socket_files a_run_that_cannot_wait)
+        stream_close_reasons client_that_leaves silent_connections socket_files a_run_that_cannot_wait
+        versions_of_the_protocol capabilities_of_the_tuner capabilities_a_driver_does_not_give cable_carriers
+        cable_is_for_version_three_and_a_cable_tuner quality_of_reception quality_is_not_told_to_version_two)
 endif()
 
 if(NOT APPLE)
@@ -183,6 +187,12 @@ set_property(SOURCE src/kernel/regmap_caches.c APPEND PROPERTY INCLUDE_DIRECTORI
 target_link_libraries(qvnkernel PRIVATE qvnkernelside)
 target_include_directories(qvnkernel INTERFACE include)
 add_library(qvnharness OBJECT tests/kernel/harness.c tests/kernel/solohd_chips.c)
+if(QVN_OWN_C_STANDARD)
+    set_source_files_properties(
+        src/kernel/binding.c src/kernel/dvb.c src/kernel/firmware.c src/kernel/host.c src/kernel/regmap_caches.c
+        src/kernel/remote.c src/kernel/usb_core.c tests/kernel/harness.c tests/kernel/solohd_chips.c
+        PROPERTIES COMPILE_OPTIONS "-std=gnu${QVN_OWN_C_STANDARD}")
+endif()
 target_link_libraries(qvnharness PRIVATE qvnkernelside)
 target_include_directories(qvnharness PRIVATE tests/kernel INTERFACE tests/kernel)
 
@@ -208,13 +218,15 @@ if(BUILD_TESTING)
         missing_firmware no_firmware_folder truncated_firmware firmware_that_is_a_folder
         hostile_chip_answers synchronous_bulk hostile_string_descriptors)
     qvn_cases(device qvnusbdvb_device_tests binds_from_descriptors refused_devices tunes_locks_and_streams selects_a_pipe
-        no_signal
+        no_signal says_what_it_is
         demodulator_without_firmware removed_while_streaming removed_while_idle_and_released_while_streaming
         isochronous_device through_the_socket)
     add_test(NAME serve_without_a_device
         COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -P ${CMAKE_SOURCE_DIR}/cmake/ServeWithoutDevice.cmake)
     set_tests_properties(serve_without_a_device PROPERTIES
         PASS_REGULAR_EXPRESSION "no supported tuner is attached" SKIP_REGULAR_EXPRESSION "a tuner is plugged in" TIMEOUT 60)
+    add_test(NAME devices_lists_what_the_drivers_support COMMAND qvnusbdvb devices)
+    set_tests_properties(devices_lists_what_the_drivers_support PROPERTIES PASS_REGULAR_EXPRESSION "[0-9]+ device[(]s[)] listed" TIMEOUT 60)
     add_test(NAME probe_usage COMMAND qvnusbdvb probe --log loud)
     set_tests_properties(probe_usage PROPERTIES WILL_FAIL TRUE TIMEOUT 30)
     add_test(NAME probe_refuses_a_missing_firmware_folder COMMAND qvnusbdvb probe --firmware ${CMAKE_BINARY_DIR}/nowhere)

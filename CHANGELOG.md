@@ -4,7 +4,17 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
+### Added
+- Tune DVB-C carriers by frequency and symbol rate, leaving the modulation and the error correction to the demodulator.
+- Report the capabilities of the tuner in the reply to `info`: USB identifiers, driver, frequency and symbol rate limits, pipe selection and automatic error correction.
+- Report the quality of reception in `status`, from the blocks counted since the previous call.
+- List the devices the hosted drivers could claim with `qvnusbdvb devices`, without a device attached.
+- Build the C files of the project as another C standard with `-DQVN_OWN_C_STANDARD=23`.
+
 ### Changed
+- Speak bridge protocol 3, which adds the above and removes nothing; protocol 2 clients are served as before and read none of the new fields.
 - Run the tests of the macOS distribution build on every core of the builder.
 
 ## [0.1.3] - 2026-12-09

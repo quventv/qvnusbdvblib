@@ -25,6 +25,11 @@ struct qvn_tuner {
 	char name[128];
 	/* One bit for each qvn_delivery the frontend lists. */
 	unsigned int receives;
+	struct qvn_capabilities capabilities;
+	/* The block counters of the previous measure, from which the quality is taken. */
+	uint64_t blocks_total;
+	uint64_t blocks_error;
+	int blocks_known;
 };
 
 static enum qvn_dvb_result
@@ -67,11 +72,21 @@ qvn_tuner_open(void)
 		return (NULL);
 	}
 	strlcpy(tuner->name, info.name, sizeof(tuner->name));
+	tuner->capabilities = (struct qvn_capabilities){
+		.frequency_min_hz = info.frequency_min,
+		.frequency_max_hz = info.frequency_max,
+		.symbol_rate_min = info.symbol_rate_min,
+		.symbol_rate_max = info.symbol_rate_max,
+		.multiple_stream = (info.caps & FE_CAN_MULTISTREAM) != 0,
+		.fec_auto = (info.caps & FE_CAN_FEC_AUTO) != 0,
+	};
 	for (i = 0; i < systems.u.buffer.len && i < sizeof(systems.u.buffer.data); i++) {
 		if (systems.u.buffer.data[i] == SYS_DVBT)
 			tuner->receives |= 1U << QVN_DELIVERY_DVBT;
 		else if (systems.u.buffer.data[i] == SYS_DVBT2)
 			tuner->receives |= 1U << QVN_DELIVERY_DVBT2;
+		else if (systems.u.buffer.data[i] == SYS_DVBC_ANNEX_A)
+			tuner->receives |= 1U << QVN_DELIVERY_DVBC;
 	}
 	return (tuner);
 }
@@ -106,17 +121,41 @@ qvn_tuner_receives(const struct qvn_tuner *tuner, enum qvn_delivery delivery)
 	return ((tuner->receives & (1U << delivery)) != 0);
 }
 
+void
+qvn_tuner_capabilities(const struct qvn_tuner *tuner, struct qvn_capabilities *capabilities)
+{
+	*capabilities = tuner->capabilities;
+}
+
+/* The most properties one tuning sets. */
+#define QVN_TUNE_PROPERTIES 12
+
+static void
+qvn_set(struct dtv_properties *request, uint32_t command, uint32_t data)
+{
+	request->props[request->num++] = (struct dtv_property){ .cmd = command, .u.data = data };
+}
+
+static uint32_t
+qvn_system_of(enum qvn_delivery delivery)
+{
+	switch (delivery) {
+	case QVN_DELIVERY_DVBT2:
+		return (SYS_DVBT2);
+	case QVN_DELIVERY_DVBC:
+		return (SYS_DVBC_ANNEX_A);
+	case QVN_DELIVERY_DVBT:
+		break;
+	}
+	return (SYS_DVBT);
+}
+
 enum qvn_dvb_result
 qvn_tuner_tune(struct qvn_tuner *tuner, enum qvn_delivery delivery, uint32_t frequency_hz, uint32_t bandwidth_hz,
-    const uint8_t *plp)
+    uint32_t symbol_rate, const uint8_t *plp)
 {
-	struct dtv_property properties[6] = {
-		{ .cmd = DTV_CLEAR },
-		{ .cmd = DTV_DELIVERY_SYSTEM, .u.data = delivery == QVN_DELIVERY_DVBT2 ? SYS_DVBT2 : SYS_DVBT },
-		{ .cmd = DTV_FREQUENCY, .u.data = frequency_hz },
-		{ .cmd = DTV_BANDWIDTH_HZ, .u.data = bandwidth_hz },
-	};
-	struct dtv_properties request = { .num = 4, .props = properties };
+	struct dtv_property properties[QVN_TUNE_PROPERTIES];
+	struct dtv_properties request = { .num = 0, .props = properties };
 	struct dmx_pes_filter_params filter = {
 		.pid = QVN_WHOLE_MULTIPLEX,
 		.input = DMX_IN_FRONTEND,
@@ -126,18 +165,30 @@ qvn_tuner_tune(struct qvn_tuner *tuner, enum qvn_delivery delivery, uint32_t fre
 	};
 	int error;
 
+	qvn_set(&request, DTV_CLEAR, 0);
+	qvn_set(&request, DTV_DELIVERY_SYSTEM, qvn_system_of(delivery));
+	qvn_set(&request, DTV_FREQUENCY, frequency_hz);
+	if (delivery == QVN_DELIVERY_DVBC) {
+		/* A cable carrier is told by its symbol rate; the rest is the demodulator's own detection. */
+		qvn_set(&request, DTV_SYMBOL_RATE, symbol_rate);
+		qvn_set(&request, DTV_MODULATION, QAM_AUTO);
+		qvn_set(&request, DTV_INNER_FEC, FEC_AUTO);
+		qvn_set(&request, DTV_INVERSION, INVERSION_AUTO);
+	} else {
+		qvn_set(&request, DTV_BANDWIDTH_HZ, bandwidth_hz);
+	}
 	/* DTV_CLEAR leaves no pipe named, which is the demodulator's own choice. */
 	if (plp != NULL)
-		properties[request.num++] = (struct dtv_property){ .cmd = DTV_STREAM_ID, .u.data = *plp };
-	properties[request.num++] = (struct dtv_property){ .cmd = DTV_TUNE };
+		qvn_set(&request, DTV_STREAM_ID, *plp);
+	qvn_set(&request, DTV_TUNE, 0);
 
 	qvn_tuner_stop(tuner);
+	tuner->blocks_known = 0;
 	error = qvn_control(tuner->frontend, FE_SET_PROPERTY, &request);
 	if (error == 0)
 		error = qvn_control(tuner->demux, DMX_SET_PES_FILTER, &filter);
 	return (qvn_result_of(error));
 }
-
 enum qvn_dvb_result
 qvn_tuner_signal(struct qvn_tuner *tuner, enum qvn_signal *signal)
 {
@@ -173,24 +224,61 @@ qvn_decibels(const struct dtv_fe_stats *statistic, int64_t *value)
 	return (1);
 }
 
+/* A counter is taken only as a count of events. */
+static int
+qvn_counter(const struct dtv_fe_stats *statistic, uint64_t *value)
+{
+	if (statistic->len == 0 || statistic->stat[0].scale != FE_SCALE_COUNTER)
+		return (0);
+	*value = statistic->stat[0].uvalue;
+	return (1);
+}
+
+/* The share of blocks without an error left since the previous measure; the counters are kept for the next. */
+static void
+qvn_quality(struct qvn_tuner *tuner, const struct dtv_property *errors, const struct dtv_property *total,
+    struct qvn_measures *measures)
+{
+	uint64_t error_blocks, all_blocks;
+
+	if (!qvn_counter(&errors->u.st, &error_blocks) || !qvn_counter(&total->u.st, &all_blocks)) {
+		tuner->blocks_known = 0;
+		return;
+	}
+	if (tuner->blocks_known && all_blocks > tuner->blocks_total && error_blocks >= tuner->blocks_error) {
+		uint64_t blocks = all_blocks - tuner->blocks_total;
+		uint64_t bad = error_blocks - tuner->blocks_error;
+
+		if (bad > blocks)
+			bad = blocks;
+		measures->quality_percent = (uint8_t)(100 - (bad * 100 + blocks / 2) / blocks);
+		measures->has_quality = 1;
+	}
+	tuner->blocks_known = 1;
+	tuner->blocks_total = all_blocks;
+	tuner->blocks_error = error_blocks;
+}
+
 enum qvn_dvb_result
 qvn_tuner_measures(struct qvn_tuner *tuner, struct qvn_measures *measures)
 {
-	struct dtv_property properties[2] = {
+	struct dtv_property properties[4] = {
 		{ .cmd = DTV_STAT_SIGNAL_STRENGTH },
 		{ .cmd = DTV_STAT_CNR },
+		{ .cmd = DTV_STAT_ERROR_BLOCK_COUNT },
+		{ .cmd = DTV_STAT_TOTAL_BLOCK_COUNT },
 	};
-	struct dtv_properties request = { .num = 2, .props = properties };
+	struct dtv_properties request = { .num = 4, .props = properties };
 	int error = qvn_control(tuner->frontend, FE_GET_PROPERTY, &request);
 
 	*measures = (struct qvn_measures){ 0 };
 	if (error == 0) {
 		measures->has_strength = qvn_decibels(&properties[0].u.st, &measures->strength_mdbm);
 		measures->has_cnr = qvn_decibels(&properties[1].u.st, &measures->cnr_mdb);
+		qvn_quality(tuner, &properties[2], &properties[3], measures);
 	}
 	return (qvn_result_of(error));
 }
-
 enum qvn_dvb_result
 qvn_tuner_read(struct qvn_tuner *tuner, uint8_t *data, size_t capacity, size_t *length, int *overflowed)
 {

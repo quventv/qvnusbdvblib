@@ -31,6 +31,23 @@ void qvn_kernel_start(const char *firmware_directory);
  */
 const char *qvn_usb_driver_for(uint16_t vendor, uint16_t product);
 
+/** A USB device a hosted driver lists in its table. */
+struct qvn_supported_device {
+	uint16_t vendor;
+	uint16_t product;
+	/** The name of the driver that lists it; valid for the life of the program. */
+	const char *driver;
+};
+
+/**
+ * Reads the device tables of the hosted drivers, one entry at a time. An identifier two drivers list comes once for each.
+ *
+ * @param index The position, from zero, in the order of the drivers and of their tables.
+ * @param device Receives the entry, when the result is non-zero.
+ * @return Non-zero when there is an entry at the position; zero past the last one.
+ */
+int qvn_usb_supported(size_t index, struct qvn_supported_device *device);
+
 /**
  * Takes one message of a hosted driver. The host implements it; drivers call it from any thread.
  *

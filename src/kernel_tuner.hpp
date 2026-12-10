@@ -18,7 +18,7 @@
 namespace qvn {
 
 /// Binds the device behind a transport and serves the first frontend of the first claiming driver that
-/// receives a terrestrial system. On removal it closes the tuner and
+/// receives a terrestrial or a cable system. On removal it closes the tuner and
 /// runs the driver's disconnect; the object then answers TunerError::removed for good.
 class KernelTuner final : public bridge::Tuner {
 public:
@@ -32,6 +32,7 @@ public:
 
     [[nodiscard]] std::string name() const override { return _name; }
     [[nodiscard]] std::vector<bridge::Delivery> deliveries() const override { return _deliveries; }
+    [[nodiscard]] bridge::Capabilities capabilities() const override { return _capabilities; }
     /// @return False once the device is gone, after releasing it.
     [[nodiscard]] bool present() override;
     [[nodiscard]] std::expected<void, bridge::TunerError> tune(const bridge::TuneRequest& request) override;
@@ -42,7 +43,7 @@ public:
 
 private:
     KernelTuner(const Log& log, UsbTransport& transport, qvn_device* device, qvn_tuner* tuner,
-                std::vector<bridge::Delivery> deliveries);
+                std::vector<bridge::Delivery> deliveries, bridge::Capabilities capabilities);
 
     void release() noexcept;
 
@@ -52,6 +53,7 @@ private:
     qvn_tuner* _tuner;
     std::string _name;
     std::vector<bridge::Delivery> _deliveries;
+    bridge::Capabilities _capabilities;
 };
 
 }  // namespace qvn

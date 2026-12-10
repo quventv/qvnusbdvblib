@@ -128,8 +128,8 @@ void binds_from_descriptors()
     check(tuner.has_value(), "the driver to bind the device and register a tuner");
     if (tuner) {
         check((*tuner)->name() == "Silicon Labs Si2168", "the frontend of the demodulator driver, got " + (*tuner)->name());
-        check((*tuner)->deliveries() == std::vector{qvn::bridge::Delivery::dvbt, qvn::bridge::Delivery::dvbt2},
-              "the terrestrial systems the demodulator lists");
+        check((*tuner)->deliveries() == std::vector{qvn::bridge::Delivery::dvbt, qvn::bridge::Delivery::dvbt2, qvn::bridge::Delivery::dvbc},
+              "the terrestrial and cable systems the demodulator lists");
     }
 }
 
@@ -230,6 +230,23 @@ void selects_a_pipe()
     selects(std::nullopt, SimulatedDemodulator::automatic_pipe);
 }
 
+void says_what_it_is()
+{
+    Stick stick;
+    const auto description = solohd_description();
+    const auto transport = stick.plug(description);
+    const auto tuner = KernelTuner::open(quiet, *transport);
+    check(tuner.has_value(), "a tuner");
+    if (!tuner) {
+        return;
+    }
+    const qvn::bridge::Capabilities capabilities = (*tuner)->capabilities();
+    check(capabilities.vendor_id == description.vendor && capabilities.product_id == description.product, "the identifiers of the device");
+    check(!capabilities.driver.empty(), "the name of the driver that serves the device");
+    check(capabilities.frequency_max_hz > capabilities.frequency_min_hz && capabilities.frequency_min_hz > 0, "the frequency limits of the frontend");
+    check(capabilities.symbol_rate_max > capabilities.symbol_rate_min, "the symbol rate limits of the frontend, which has cable");
+}
+
 void no_signal()
 {
     Stick stick;
@@ -314,7 +331,7 @@ void removed_while_idle_and_released_while_streaming()
         transport->unplug();
         transport->announce_removal();
         check(tuner && !(*tuner)->present(), "the notice of the system to be enough, with no transfer made");
-        check(tuner && (*tuner)->deliveries().size() == 2, "what the tuner received to be remembered");
+        check(tuner && (*tuner)->deliveries().size() == 3, "what the tuner received to be remembered");
     }
     {
         auto transport = stick.plug();
@@ -386,6 +403,7 @@ int main(int argc, char* argv[])
         {"refused_devices", refused_devices},
         {"tunes_locks_and_streams", tunes_locks_and_streams},
         {"selects_a_pipe", selects_a_pipe},
+        {"says_what_it_is", says_what_it_is},
         {"no_signal", no_signal},
         {"demodulator_without_firmware", demodulator_without_firmware},
         {"removed_while_streaming", removed_while_streaming},

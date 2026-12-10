@@ -31,6 +31,8 @@ enum qvn_dvb_result {
 enum qvn_delivery {
 	QVN_DELIVERY_DVBT,
 	QVN_DELIVERY_DVBT2,
+	/** DVB-C annex A, tuned with the modulation and the error correction left to the demodulator. */
+	QVN_DELIVERY_DVBC,
 };
 
 /** What the demodulator receives. */
@@ -40,12 +42,33 @@ enum qvn_signal {
 	QVN_SIGNAL_LOCKED,
 };
 
-/** What a driver measures of the signal; each value stands only where the driver states it in decibels. */
+/**
+ * What a driver measures of the signal. The strength and the ratio stand only where the driver states them in decibels;
+ * the quality stands only where it counts blocks.
+ */
 struct qvn_measures {
 	int has_strength;
 	int64_t strength_mdbm;
 	int has_cnr;
 	int64_t cnr_mdb;
+	/** Whether the driver counted blocks since the previous call, so that a quality can be told. */
+	int has_quality;
+	/** The share of the blocks received since the previous call that had no error left, from 0 to 100. */
+	uint8_t quality_percent;
+};
+
+/** What the frontend says of itself, before any tuning. */
+struct qvn_capabilities {
+	/** The lowest and highest centre frequency in hertz; zero when the driver gives none. */
+	uint32_t frequency_min_hz;
+	uint32_t frequency_max_hz;
+	/** The lowest and highest symbol rate in bauds; zero when the driver gives none. */
+	uint32_t symbol_rate_min;
+	uint32_t symbol_rate_max;
+	/** Non-zero when the frontend selects among the pipes of a multiple-stream carrier. */
+	int multiple_stream;
+	/** Non-zero when the frontend detects the error correction itself. */
+	int fec_auto;
 };
 
 /** An open tuner. */
@@ -62,6 +85,12 @@ const char *qvn_tuner_name(const struct qvn_tuner *tuner);
 
 /**
  * @param tuner The tuner.
+ * @param capabilities Receives what the frontend reported when the tuner was opened.
+ */
+void qvn_tuner_capabilities(const struct qvn_tuner *tuner, struct qvn_capabilities *capabilities);
+
+/**
+ * @param tuner The tuner.
  * @param delivery A delivery system.
  * @return Non-zero when the frontend lists the system among those it receives.
  */
@@ -73,12 +102,13 @@ int qvn_tuner_receives(const struct qvn_tuner *tuner, enum qvn_delivery delivery
  * @param tuner The tuner.
  * @param delivery The delivery system.
  * @param frequency_hz The centre frequency.
- * @param bandwidth_hz The channel bandwidth.
+ * @param bandwidth_hz The channel bandwidth; ignored for cable.
+ * @param symbol_rate The symbol rate in bauds of a cable carrier; ignored otherwise.
  * @param plp The physical layer pipe of a DVB-T2 multiplex, or NULL to leave the choice to the demodulator.
  * @return Whether the request was accepted; reception is reported by qvn_tuner_signal.
  */
 enum qvn_dvb_result qvn_tuner_tune(struct qvn_tuner *tuner, enum qvn_delivery delivery, uint32_t frequency_hz,
-    uint32_t bandwidth_hz, const uint8_t *plp);
+    uint32_t bandwidth_hz, uint32_t symbol_rate, const uint8_t *plp);
 
 /**
  * @param tuner The tuner.
@@ -89,8 +119,9 @@ enum qvn_dvb_result qvn_tuner_signal(struct qvn_tuner *tuner, enum qvn_signal *s
 
 /**
  * @param tuner The tuner.
- * @param measures Receives the strength in thousandths of a dBm and the carrier to noise ratio in thousandths of a
- *        dB, each flagged where the driver states it.
+ * @param measures Receives the strength in thousandths of a dBm, the carrier to noise ratio in thousandths of a dB and
+ *        the quality, each flagged where the driver states it. The quality counts the blocks since the previous call on
+ *        this tuner, so the first call after a tuning has none.
  * @return Whether the frontend answered.
  */
 enum qvn_dvb_result qvn_tuner_measures(struct qvn_tuner *tuner, struct qvn_measures *measures);

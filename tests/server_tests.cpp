@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -57,13 +58,39 @@ public:
     /// Whether the tuner receives DVB-T2 beside DVB-T.
     std::atomic<bool> second_generation = true;
     std::atomic<bool> attached = true;
+    /// Whether the tuner receives DVB-C beside the terrestrial systems.
+    std::atomic<bool> cable = false;
+    /// The share of good blocks the driver states, or -1 for none.
+    std::atomic<int> quality = -1;
+    /// The symbol rate of the last tune.
+    std::atomic<std::uint32_t> tuned_symbol_rate = 0;
 
     std::string name() const override { return "Scripted tuner"; }
 
     std::vector<qvn::bridge::Delivery> deliveries() const override
     {
         using qvn::bridge::Delivery;
-        return second_generation ? std::vector{Delivery::dvbt, Delivery::dvbt2} : std::vector{Delivery::dvbt};
+        std::vector<Delivery> systems{Delivery::dvbt};
+        if (second_generation) {
+            systems.push_back(Delivery::dvbt2);
+        }
+        if (cable) {
+            systems.push_back(Delivery::dvbc);
+        }
+        return systems;
+    }
+
+    /// Sets what the tuner says of itself.
+    void describe(qvn::bridge::Capabilities capabilities)
+    {
+        const std::scoped_lock lock(_mutex);
+        _capabilities = std::move(capabilities);
+    }
+
+    qvn::bridge::Capabilities capabilities() const override
+    {
+        const std::scoped_lock lock(_mutex);
+        return _capabilities;
     }
 
     bool present() override { return attached; }
@@ -74,6 +101,7 @@ public:
             return std::unexpected(static_cast<TunerError>(tune_error.load()));
         }
         tuned_hz = request.frequency_hz;
+        tuned_symbol_rate = request.symbol_rate;
         tuned_plp = request.plp ? int{*request.plp} : -1;
         streaming = true;
         return {};
@@ -89,7 +117,11 @@ public:
 
     qvn::bridge::Measures measures() override
     {
-        return measuring ? qvn::bridge::Measures{-42'000, 25'500} : qvn::bridge::Measures{};
+        qvn::bridge::Measures measures = measuring ? qvn::bridge::Measures{-42'000, 25'500} : qvn::bridge::Measures{};
+        if (quality >= 0) {
+            measures.quality_percent = static_cast<std::uint8_t>(quality.load());
+        }
+        return measures;
     }
 
     std::expected<qvn::bridge::TunerData, TunerError> read(std::span<std::uint8_t> buffer) override
@@ -119,6 +151,8 @@ public:
 private:
     std::chrono::steady_clock::time_point _next{};
     std::uint64_t _counter = 0;
+    mutable std::mutex _mutex;
+    qvn::bridge::Capabilities _capabilities;
 };
 
 /// A folder for the socket, removed with the case. Short, because socket paths are.
@@ -146,15 +180,15 @@ struct Running {
         thread = std::jthread([this](const std::stop_token& stop) { server->run(stop); });
     }
 
-    [[nodiscard]] std::unique_ptr<BridgeClient> open(std::string_view role, std::string_view expected_error = {}) const
+    [[nodiscard]] std::unique_ptr<BridgeClient> open(std::string_view role, std::string_view expected_error = {}, int protocol = 3) const
     {
         auto client = std::make_unique<BridgeClient>(folder.socket());
-        client->send(json{{"protocol", 2}, {"role", role}});
+        client->send(json{{"protocol", protocol}, {"role", role}});
         const auto reply = client->receive();
         check(reply.has_value(), "an answer to the opening");
         if (reply) {
             if (expected_error.empty()) {
-                check(reply->value("ok", false) && reply->value("protocol", 0) == 2, "an accepted opening with the protocol version");
+                check(reply->value("ok", false) && reply->value("protocol", 0) == protocol, "an accepted opening with the version it offered");
             }
             else {
                 check(!reply->value("ok", true) && reply->value("error", std::string()) == expected_error,
@@ -185,7 +219,15 @@ void openings()
 {
     Running running;
     for (const auto& [message, error] : std::initializer_list<std::pair<std::string, std::string>>{
-             {R"({"protocol":3,"role":"control"})", "protocol.unsupported"},
+             {R"({"protocol":4,"role":"control"})", "protocol.unsupported"},
+             {R"({"protocol":0,"role":"control"})", "protocol.unsupported"},
+             {R"({"protocol":-2,"role":"control"})", "protocol.unsupported"},
+             {R"({"protocol":2.0,"role":"control"})", "protocol.unsupported"},
+             {R"({"protocol":2.5,"role":"control"})", "protocol.unsupported"},
+             {R"({"protocol":null,"role":"control"})", "protocol.unsupported"},
+             {R"({"protocol":[3],"role":"control"})", "protocol.unsupported"},
+             {R"({"protocol":3,"role":"admin"})", "role.unknown"},
+             {R"({"protocol":3,"role":"stream"})", "stream.no_control"},
              {R"({"protocol":"2","role":"control"})", "protocol.unsupported"},
              {R"({"role":"control"})", "protocol.unsupported"},
              {R"({"protocol":1,"role":"control"})", "protocol.unsupported"},
@@ -636,6 +678,189 @@ void a_run_that_cannot_wait()
 
 }  // namespace
 
+void versions_of_the_protocol()
+{
+    Running running;
+    const auto old_control = running.open("control", {}, 2);
+    const auto stream = running.open("stream", {}, 3);
+    for (const int version : {2, 3}) {
+        BridgeClient turned_away(running.folder.socket());
+        turned_away.send(json{{"protocol", version}, {"role", "control"}});
+        const auto busy = turned_away.receive();
+        check(busy && busy->value("error", std::string()) == "control.busy", "a second control of version " + std::to_string(version) + " to be turned away");
+    }
+    BridgeClient other_stream(running.folder.socket());
+    other_stream.send(json{{"protocol", 2}, {"role", "stream"}});
+    const auto taken = other_stream.receive();
+    check(taken && taken->value("error", std::string()) == "stream.busy", "a second stream to be turned away");
+    check(ask(*old_control, {{"command", "info"}}).value("ok", false), "the version 2 control to keep working");
+}
+
+void capabilities_of_the_tuner()
+{
+    Running running;
+    qvn::bridge::Capabilities described;
+    described.vendor_id = 0x0FE9;
+    described.product_id = 0x00A1;
+    described.driver = "si2168";
+    described.frequency_min_hz = 48'000'000;
+    described.frequency_max_hz = 870'000'000;
+    described.symbol_rate_min = 1'000'000;
+    described.symbol_rate_max = 7'200'000;
+    described.multiple_stream = true;
+    described.fec_auto = true;
+    running.tuner.describe(described);
+    {
+        const auto control = running.open("control");
+        const json info = ask(*control, {{"command", "info"}});
+        check(info.contains("capabilities"), "a version 3 client to be told the capabilities, got " + info.dump());
+        const json capabilities = info.value("capabilities", json::object());
+        check(capabilities.value("usb", json()) == json({{"vendor", "0fe9"}, {"product", "00a1"}}), "the identifiers as four lowercase digits, got " + capabilities.dump());
+        check(capabilities.value("driver", std::string()) == "si2168", "the driver");
+        check(capabilities.value("frequency_hz", json()) == json({{"min", 48'000'000}, {"max", 870'000'000}}), "the frequency limits");
+        check(capabilities.value("symbol_rate", json()) == json({{"min", 1'000'000}, {"max", 7'200'000}}), "the symbol rate limits");
+        check(capabilities.value("multiple_plp", false) && capabilities.value("fec_auto", false), "the two flags");
+    }
+    {
+        const auto control = running.open("control", {}, 2);
+        const json info = ask(*control, {{"command", "info"}});
+        check(!info.contains("capabilities") && info.value("name", std::string()) == "Scripted tuner", "a version 2 client to be told no capabilities, got " + info.dump());
+    }
+}
+
+void capabilities_a_driver_does_not_give()
+{
+    Running running;
+    const auto control = running.open("control");
+    const json bare = ask(*control, {{"command", "info"}}).value("capabilities", json::object());
+    check(bare.value("usb", json(1)).is_null() && bare.value("driver", json(1)).is_null() && bare.value("frequency_hz", json(1)).is_null()
+              && bare.value("symbol_rate", json(1)).is_null(),
+          "null where the tuner gives nothing, got " + bare.dump());
+    check(!bare.value("multiple_plp", true) && !bare.value("fec_auto", true), "both flags false");
+
+    qvn::bridge::Capabilities partial;
+    partial.product_id = 0x0005;
+    running.tuner.describe(partial);
+    const json usb = ask(*control, {{"command", "info"}}).value("capabilities", json::object()).value("usb", json());
+    check(usb == json({{"vendor", nullptr}, {"product", "0005"}}), "a missing identifier alone to be null, got " + usb.dump());
+
+    qvn::bridge::Capabilities zero;
+    zero.vendor_id = 0;
+    zero.product_id = 0;
+    running.tuner.describe(zero);
+    const json none = ask(*control, {{"command", "info"}}).value("capabilities", json::object()).value("usb", json(1));
+    check(none == json({{"vendor", nullptr}, {"product", nullptr}}), "identifiers of zero to be null, got " + none.dump());
+
+    qvn::bridge::Capabilities one_sided;
+    one_sided.frequency_min_hz = 48'000'000;
+    one_sided.symbol_rate_min = 1'000'000;
+    running.tuner.describe(one_sided);
+    const json limits = ask(*control, {{"command", "info"}}).value("capabilities", json::object());
+    check(limits.value("frequency_hz", json(1)).is_null() && limits.value("symbol_rate", json(1)).is_null(),
+          "a range with no highest value to be null, got " + limits.dump());
+}
+
+void cable_carriers()
+{
+    Running running;
+    running.tuner.cable = true;
+    const auto control = running.open("control");
+    check(ask(*control, {{"command", "info"}})["delivery_systems"] == json({"DVBT", "DVBT2", "DVBC"}), "a version 3 client to be told of cable");
+    const json cable = {{"id", 9}, {"command", "tune"}, {"delivery_system", "DVBC"}, {"frequency_hz", 114'000'000}, {"symbol_rate", 6'900'000}};
+    check(ask(*control, cable).value("ok", false), "a cable tune");
+    check(running.tuner.tuned_hz == 114'000'000 && running.tuner.tuned_symbol_rate == 6'900'000 && running.tuner.tuned_plp == -1, "the tuner to receive the carrier");
+
+    const auto refused = [&](json message, const std::string& field) {
+        const json reply = ask(*control, message);
+        check(reply.value("error", std::string()) == "request.invalid" && reply.value("field", std::string()) == field,
+              message.dump() + " to be refused for " + field + ", got " + reply.dump());
+    };
+    const auto with = [&](const std::string& key, const json& value) {
+        json message = cable;
+        message[key] = value;
+        return message;
+    };
+    const std::uint32_t tuned_before = running.tuner.tuned_hz;
+    json no_rate = cable;
+    no_rate.erase("symbol_rate");
+    refused(no_rate, "symbol_rate");
+    refused(with("symbol_rate", 99'999), "symbol_rate");
+    refused(with("symbol_rate", 12'000'001), "symbol_rate");
+    refused(with("symbol_rate", -6'900'000), "symbol_rate");
+    refused(with("symbol_rate", 6'900'000.5), "symbol_rate");
+    refused(with("symbol_rate", "6900000"), "symbol_rate");
+    refused(with("symbol_rate", 4294967296ULL + 6'900'000ULL), "symbol_rate");
+    refused(with("bandwidth_hz", 8'000'000), "bandwidth_hz");
+    refused(with("plp", 0), "plp");
+    refused(with("frequency_hz", 41'999'999), "frequency_hz");
+    json terrestrial = tune_message();
+    terrestrial["symbol_rate"] = 6'900'000;
+    refused(terrestrial, "symbol_rate");
+    check(running.tuner.tuned_hz == tuned_before, "no invalid request to reach the tuner");
+    for (const std::uint32_t rate : {100'000U, 12'000'000U}) {
+        check(ask(*control, with("symbol_rate", rate)).value("ok", false) && running.tuner.tuned_symbol_rate == rate, "the symbol rate " + std::to_string(rate));
+    }
+}
+
+void cable_is_for_version_three_and_a_cable_tuner()
+{
+    Running running;
+    running.tuner.cable = true;
+    const json cable = {{"id", 9}, {"command", "tune"}, {"delivery_system", "DVBC"}, {"frequency_hz", 114'000'000}, {"symbol_rate", 6'900'000}};
+    {
+        const auto control = running.open("control", {}, 2);
+        check(ask(*control, {{"command", "info"}})["delivery_systems"] == json({"DVBT", "DVBT2"}), "a version 2 client not to be told of cable");
+        const json reply = ask(*control, cable);
+        check(reply.value("error", std::string()) == "request.invalid" && reply.value("field", std::string()) == "delivery_system",
+              "a version 2 client not to tune cable, got " + reply.dump());
+        check(running.tuner.tuned_hz == 0, "and never to reach the tuner");
+    }
+    BridgeClient turned_away(running.folder.socket());
+    const auto control = running.open("control", {}, 3);
+    BridgeClient old_client(running.folder.socket());
+    old_client.send(json{{"protocol", 2}, {"role", "control"}});
+    const auto busy = old_client.receive();
+    check(busy && busy->value("error", std::string()) == "control.busy" && (*busy)["delivery_systems"] == json({"DVBT", "DVBT2"}),
+          "a version 2 client turned away to be told of the systems it knows, got " + (busy ? busy->dump() : "nothing"));
+    BridgeClient new_client(running.folder.socket());
+    new_client.send(json{{"protocol", 3}, {"role", "control"}});
+    const auto busy_again = new_client.receive();
+    check(busy_again && (*busy_again)["delivery_systems"] == json({"DVBT", "DVBT2", "DVBC"}), "a version 3 client turned away to be told of cable");
+
+    Running terrestrial_only;
+    const auto only = terrestrial_only.open("control");
+    const json reply = ask(*only, cable);
+    check(reply.value("error", std::string()) == "request.invalid" && reply.value("field", std::string()) == "delivery_system",
+          "cable on a tuner that does not receive it to be refused, got " + reply.dump());
+}
+
+void quality_of_reception()
+{
+    Running running;
+    running.tuner.quality = 87;
+    const auto control = running.open("control");
+    const auto old_control_check = [&](const json& status) { return status.contains("quality_percent"); };
+    check(!old_control_check(ask(*control, {{"command", "status"}})), "no quality before a tune");
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(ask(*control, {{"command", "status"}}).value("quality_percent", -1) == 87, "the quality of the driver");
+    running.tuner.quality = 0;
+    check(ask(*control, {{"command", "status"}}).value("quality_percent", -1) == 0, "a quality of zero is a quality");
+    running.tuner.quality = 100;
+    check(ask(*control, {{"command", "status"}}).value("quality_percent", -1) == 100, "a quality of one hundred");
+    running.tuner.quality = -1;
+    check(!old_control_check(ask(*control, {{"command", "status"}})), "no field where the driver states none");
+}
+
+void quality_is_not_told_to_version_two()
+{
+    Running running;
+    running.tuner.quality = 87;
+    running.tuner.measuring = true;
+    const auto control = running.open("control", {}, 2);
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    const json status = ask(*control, {{"command", "status"}});
+    check(!status.contains("quality_percent") && status.value("strength_mdbm", 0) == -42'000, "a version 2 client to read its fields alone, got " + status.dump());
+}
 int main(int argc, char* argv[])
 {
     return qvn::testing::run_case(argc, argv, {
@@ -660,5 +885,12 @@ int main(int argc, char* argv[])
         {"silent_connections", silent_connections},
         {"socket_files", socket_files},
         {"a_run_that_cannot_wait", a_run_that_cannot_wait},
+        {"versions_of_the_protocol", versions_of_the_protocol},
+        {"capabilities_of_the_tuner", capabilities_of_the_tuner},
+        {"capabilities_a_driver_does_not_give", capabilities_a_driver_does_not_give},
+        {"cable_carriers", cable_carriers},
+        {"cable_is_for_version_three_and_a_cable_tuner", cable_is_for_version_three_and_a_cable_tuner},
+        {"quality_of_reception", quality_of_reception},
+        {"quality_is_not_told_to_version_two", quality_is_not_told_to_version_two},
     });
 }
