@@ -3,6 +3,7 @@
 # qvnusbdvb
 
 [![CI](https://img.shields.io/github/actions/workflow/status/quventv/qvnusbdvblib/ci.yml?label=CI&logo=github)](https://github.com/quventv/qvnusbdvblib/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/quventv/qvnusbdvblib?label=release)](https://github.com/quventv/qvnusbdvblib/releases)
 [![Licence](https://img.shields.io/github/license/quventv/qvnusbdvblib?label=licence)](LICENSE)
 ![C23](https://img.shields.io/badge/C-23-A8B9CC?logo=c&logoColor=black)
 ![C++26](https://img.shields.io/badge/C%2B%2B-26%20%7C%2023-00599C?logo=cplusplus&logoColor=white)
@@ -12,14 +13,31 @@
 ![Experimental](https://img.shields.io/badge/status-experimental-orange)
 ![Last commit](https://img.shields.io/github/last-commit/quventv/qvnusbdvblib)
 
-qvnusbdvb runs the Linux drivers of USB TV tuners as an ordinary program over libusb, for computers whose system has no driver for them. macOS comes first. The repository is `qvnusbdvblib` and the program it builds is `qvnusbdvb`. The transport stream reaches [qvntuner](https://github.com/quventv/qvntunerlib) through a local socket.
+qvnusbdvb runs the Linux drivers of USB DVB tuners as a program on macOS, over libusb, with no kernel extension. It binds the first tuner a driver claims and serves it on a local Unix socket: a client tunes it with JSON lines and reads the MPEG transport stream from a second connection. [qvntuner](https://github.com/quventv/qvntunerlib) is that client. The repository is `qvnusbdvblib` and the program it builds is `qvnusbdvb`.
 
-> [!IMPORTANT]
-> Early work. The program hosts the DVB USB drivers of Linux 7.3.8, but only one stick has been tried on hardware: the Hauppauge WinTV-soloHD (`2040:8268`), which probes, tunes and delivers a DVB-T stream on Apple silicon ([measurements](docs/macos-feasibility.md#on-the-hardware)). Pulling that stick out, idle and during reception, is reported as a removal and ends a run started with `--child`. DVB-T2 reception has not been tried.
+Linux has these drivers in its kernel, so the program is for macOS. The transport, the firmware folder and the socket server do not depend on the system and build and run under test on Linux; the drivers build on macOS only.
 
-## Building
+## Status
 
-CMake 3.31 or later, Ninja, pkg-config, Python 3 and libusb 1.0.30 or later are required. On macOS, `brew install cmake ninja pkgconf libusb` provides them.
+| Area | State |
+|---|---|
+| Drivers | The DVB USB drivers of Linux 7.3.8 are built into the program, except `cx231xx`. Every family compiles, links and claims its identifiers; the tests check one device of each. |
+| Hardware | One device has been tried: the Hauppauge WinTV-soloHD (`2040:8268`, Si2168-D60 and Si2157) on Apple silicon, which probes, loads its firmware, locks DVB-T and delivers the stream. [qvntuner](https://github.com/quventv/qvntunerlib) found 205 services on 10 multiplexes through it. |
+| Not tried on air | DVB-T2 and DVB-C reception, any other tuner, a long capture. DVB-C and DVB-T2 are covered by the tests on a simulated device. |
+| Removal | Pulling the stick out, idle or during reception, is reported as a removal. A run started with `--child` then ends with status 0. |
+| Platforms | macOS 14 and later is the target of the distribution build. The measurements are from an Apple silicon Mac. An Intel build is made under Rosetta and its portable tests pass there; no tuner has been tried with it. |
+
+The measurements, the board and what macOS needed are in [docs/macos-feasibility.md](docs/macos-feasibility.md).
+
+## Requirements
+
+- CMake 3.31 or later, Ninja, pkg-config and Python 3.
+- libusb 1.0.30 or later, found through pkg-config.
+- A compiler for C++23, or C++26 where it has it, and for C11 and C23. The build was measured with Apple clang 21.0.0.
+
+On macOS, `brew install cmake ninja pkgconf libusb` provides them. Configuration downloads Linux 7.3.8, webcamd at a pinned commit and nlohmann/json 3.12.0 into the build folder; nothing else is fetched.
+
+## Build and test
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -27,9 +45,39 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The configuration step downloads Linux, webcamd and nlohmann/json at fixed versions into the build folder. The C files of the project build as C23 and the imported Linux code stays C11; `-DQVN_OWN_C_STANDARD=` with no value builds the project's own files as C11 too. `-DQVN_SANITIZE=address,undefined` or `thread` builds with sanitizers; the thread sanitizer leaves the drivers out.
+| Option | Default | Effect |
+|---|---|---|
+| `QVN_SANITIZE` | empty | `address,undefined` or `thread` for every target. The thread sanitizer leaves the drivers out, since the kernel shim has its own locking. |
+| `QVN_OWN_C_STANDARD` | `23` | C standard of the C files of this project. Empty builds them as C11; the imported Linux code is always C11. |
+| `QVN_STATIC_LIBUSB` | `OFF` | Links libusb into the program, so that it travels as one file. |
+| `QVN_DRIVER_DEBUG` | `OFF` | Compiles in the debug messages of the drivers, written at `--log debug`. |
 
-## Usage
+Off macOS the configuration stops after the portable part and says so. [docs/tests.md](docs/tests.md) lists what each suite proves and where it runs.
+
+## Commands
+
+```text
+qvnusbdvb probe   [--firmware <existing folder>] [--log trace|debug|info|warn|error]
+qvnusbdvb devices [--log <level>]
+qvnusbdvb serve   --socket <path> [--firmware <existing folder>] [--child <parent pid>] [--log <level>]
+```
+
+| Command | What it does |
+|---|---|
+| `probe` | Lists the attached USB devices a hosted driver claims, then how many devices it saw and claimed. |
+| `devices` | Lists, with nothing attached, every identifier the hosted drivers list and the driver of each. |
+| `serve` | Binds the first claimed device and serves its tuner on the socket until `SIGINT` or `SIGTERM`. It follows a device that loads its firmware and appears again. |
+
+`--log` defaults to `warn`. `--firmware` names the folder the drivers read firmware from and must exist. With `--child`, `serve` also ends once the process with that identifier ends or the device is gone and its client has been told, so that no driver outlives its supervisor holding the device.
+
+`serve` writes one line to standard output, `serving <tuner> on <path>`, once clients can connect. A program that starts it reads that line and the exit status, and nothing else.
+
+| Exit status | Meaning |
+|---|---|
+| 0 | Ended on request, or `probe` claimed at least one device. |
+| 2 | The command line was refused, or USB or the socket failed. |
+| 4 | No device a driver claims is attached. |
+| 5 | A claimed device cannot be used. |
 
 ```sh
 build/qvnusbdvb devices
@@ -37,37 +85,42 @@ build/qvnusbdvb probe
 build/qvnusbdvb serve --socket /tmp/qvnusbdvb.sock --firmware <folder>
 ```
 
-`devices` lists, with nothing attached, the USB identifiers the hosted drivers list and the driver of each; `probe` lists the attached devices a driver claims.
+## The socket
 
-`bash cmake/build-macos.sh <revision> <empty folder>` builds the program as one file with libusb inside,
-beside its licence and corresponding source, for a package that distributes it.
+One process serves one tuner, to one control connection and one stream connection at a time. Each connection opens with a JSON line that names the protocol (2 or 3) and the role, `control` or `stream`; protocol 1 is refused. The control connection takes `info`, `status`, `tune` and `stop` and reports state changes as events. The stream connection carries the transport stream and nothing else. The socket file is created with mode `0600`. The whole contract is in [docs/bridge-protocol.md](docs/bridge-protocol.md).
 
-The repository contains no tuner firmware.
+## Firmware
+
+The repository contains no firmware and the program downloads none. It reads firmware from the folder `--firmware` names and nowhere else, so a driver that needs a file the folder lacks fails to start the demodulator. The Si2168 of the tried stick asks for `dvb-demod-si2168-{a20,a30,b40,d60}-01.fw`. The Linux firmware package does not ship these files; [LibreELEC/dvb-firmware](https://github.com/LibreELEC/dvb-firmware) collects them and states no licence.
 
 ## Hosted drivers
 
-`cmake/generate-drivers.py` reads the Kconfig files and Makefiles of the pinned Linux tree at configuration time and selects every DVB USB driver with the demodulators and tuners it uses: the `dvb-usb` and `dvb-usb-v2` families, `em28xx`, `au0828`, `as102`, `b2c2`, `siano` and the `ttusb` devices. `cx231xx` is left out, as are remote controls, analog video, audio capture and software defined radio. `qvnusbdvb probe` lists the attached devices a driver claims; one tuner is served per run.
+`cmake/generate-drivers.py` reads the Kconfig files and Makefiles of the pinned Linux tree at configuration time and selects every DVB USB driver with the demodulators and tuners it uses: the `dvb-usb` and `dvb-usb-v2` families, `em28xx`, `au0828`, `as102`, `b2c2`, `siano` and the `ttusb` devices. `cx231xx` is left out, as are remote controls, analog video, audio capture and software defined radio. The Linux sources are used unchanged; a userspace kernel shim from webcamd provides threads, timers, device files and the I2C core, and `compat` and one patch of webcamd cover what Darwin lacks. [docs/macos-feasibility.md](docs/macos-feasibility.md) lists each change.
 
-## Documentation
+## Distribution build
 
-| Document | Content |
-|---|---|
-| [docs/macos-feasibility.md](docs/macos-feasibility.md) | What builds and runs today, and what is missing |
-| [docs/bridge-protocol.md](docs/bridge-protocol.md) | Protocol a client speaks on the socket |
+```sh
+bash cmake/build-macos.sh <revision> <empty folder>
+```
 
-## Source layout
+builds one file in `<folder>/driver` for the architecture of the machine, with libusb 1.0.30 built from its release and linked in, for macOS 14 or the system `MACOSX_DEPLOYMENT_TARGET` names. It runs the tests, strips the program, refuses one built for another architecture or one that names a library outside the system, and writes beside it the licence, the notice of webcamd, the licence of libusb and `qvnusbdvb-source.tar.gz`, which holds this repository at the revision, the upstream sources compiled with it and the libusb release. Signing is left to the program that packages it.
+
+## Layout
 
 ```text
-src/kernel        glue between the Linux driver and the program
-src/usb           USB access through libusb
-src/bridge        local socket server
-src/firmware      firmware loading
-compat            headers that build the Linux sources outside the kernel
-tests             driver, transport, firmware and server tests
+src/kernel       glue between the Linux drivers and the program
+src/usb          USB access through libusb
+src/bridge       the socket server
+src/firmware     the firmware folder
+src/main.cpp     the commands
+include          the interface between the glue and the program
+compat           headers that build the Linux sources outside the kernel
+patches          the patch of webcamd
+cmake            driver selection, pinned sources, the distribution build
+tests            the suites, the simulated device and the architecture checks
+docs             the protocol, the feasibility study and the tests
 ```
 
 ## Licence
 
-GPL-2.0-only, because the drivers come from the Linux kernel; see `LICENSE`. The parts taken from webcamd keep their own notice in `LICENSES`.
-
-Quven Technologies S.R.L., info@quven.tv
+GPL-2.0-only, because the drivers come from the Linux kernel; see [LICENSE](LICENSE). The parts taken from webcamd keep their own notice in [LICENSES](LICENSES). Quven Technologies S.R.L., info@quven.tv.
