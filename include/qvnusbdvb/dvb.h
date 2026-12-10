@@ -10,6 +10,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#if !defined(__cplusplus) && (!defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L)
+#include <stdbool.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -47,12 +50,12 @@ enum qvn_signal {
  * the quality stands only where it counts blocks.
  */
 struct qvn_measures {
-	int has_strength;
+	bool has_strength;
 	int64_t strength_mdbm;
-	int has_cnr;
+	bool has_cnr;
 	int64_t cnr_mdb;
 	/** Whether the driver counted blocks since the previous call, so that a quality can be told. */
-	int has_quality;
+	bool has_quality;
 	/** The share of the blocks received since the previous call that had no error left, from 0 to 100. */
 	uint8_t quality_percent;
 };
@@ -65,10 +68,10 @@ struct qvn_capabilities {
 	/** The lowest and highest symbol rate in bauds; zero when the driver gives none. */
 	uint32_t symbol_rate_min;
 	uint32_t symbol_rate_max;
-	/** Non-zero when the frontend selects among the pipes of a multiple-stream carrier. */
-	int multiple_stream;
-	/** Non-zero when the frontend detects the error correction itself. */
-	int fec_auto;
+	/** Whether the frontend selects among the pipes of a multiple-stream carrier. */
+	bool multiple_stream;
+	/** Whether the frontend detects the error correction itself. */
+	bool fec_auto;
 };
 
 /** An open tuner. */
@@ -92,24 +95,32 @@ void qvn_tuner_capabilities(const struct qvn_tuner *tuner, struct qvn_capabiliti
 /**
  * @param tuner The tuner.
  * @param delivery A delivery system.
- * @return Non-zero when the frontend lists the system among those it receives.
+ * @return Whether the frontend lists the system among those it receives.
  */
-int qvn_tuner_receives(const struct qvn_tuner *tuner, enum qvn_delivery delivery);
+bool qvn_tuner_receives(const struct qvn_tuner *tuner, enum qvn_delivery delivery);
 
 /**
- * Tunes and passes the whole multiplex to qvn_tuner_read.
+ * Tunes a terrestrial carrier and passes the whole multiplex to qvn_tuner_read.
  *
  * @param tuner The tuner.
- * @param delivery The delivery system.
+ * @param delivery QVN_DELIVERY_DVBT or QVN_DELIVERY_DVBT2.
  * @param frequency_hz The centre frequency.
- * @param bandwidth_hz The channel bandwidth; ignored for cable.
- * @param symbol_rate The symbol rate in bauds of a cable carrier; ignored otherwise.
+ * @param bandwidth_hz The channel bandwidth.
  * @param plp The physical layer pipe of a DVB-T2 multiplex, or NULL to leave the choice to the demodulator.
  * @return Whether the request was accepted; reception is reported by qvn_tuner_signal.
  */
-enum qvn_dvb_result qvn_tuner_tune(struct qvn_tuner *tuner, enum qvn_delivery delivery, uint32_t frequency_hz,
-    uint32_t bandwidth_hz, uint32_t symbol_rate, const uint8_t *plp);
+enum qvn_dvb_result qvn_tuner_tune_terrestrial(struct qvn_tuner *tuner, enum qvn_delivery delivery, uint32_t frequency_hz,
+    uint32_t bandwidth_hz, const uint8_t *plp);
 
+/**
+ * Tunes a cable carrier and passes the whole multiplex to qvn_tuner_read.
+ *
+ * @param tuner The tuner.
+ * @param frequency_hz The centre frequency.
+ * @param symbol_rate The symbol rate in bauds.
+ * @return Whether the request was accepted; reception is reported by qvn_tuner_signal.
+ */
+enum qvn_dvb_result qvn_tuner_tune_cable(struct qvn_tuner *tuner, uint32_t frequency_hz, uint32_t symbol_rate);
 /**
  * @param tuner The tuner.
  * @param signal Receives what is received, when the result is QVN_DVB_OK.
@@ -133,11 +144,11 @@ enum qvn_dvb_result qvn_tuner_measures(struct qvn_tuner *tuner, struct qvn_measu
  * @param data Receives the bytes.
  * @param capacity The size of data.
  * @param length Receives the bytes read, possibly zero.
- * @param overflowed Set to non-zero when the driver dropped data because it was read too slowly.
+ * @param overflowed Set when the driver dropped data because it was read too slowly.
  * @return Whether the read succeeded.
  */
 enum qvn_dvb_result qvn_tuner_read(struct qvn_tuner *tuner, uint8_t *data, size_t capacity, size_t *length,
-    int *overflowed);
+    bool *overflowed);
 
 /** Stops the stream; the tuner stays open. */
 void qvn_tuner_stop(struct qvn_tuner *tuner);

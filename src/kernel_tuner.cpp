@@ -11,11 +11,11 @@ namespace {
 qvn_delivery delivery_of(bridge::Delivery delivery) noexcept
 {
     switch (delivery) {
+    case bridge::Delivery::dvbt: return QVN_DELIVERY_DVBT;
     case bridge::Delivery::dvbt2: return QVN_DELIVERY_DVBT2;
     case bridge::Delivery::dvbc: return QVN_DELIVERY_DVBC;
-    case bridge::Delivery::dvbt: break;
     }
-    return QVN_DELIVERY_DVBT;
+    std::unreachable();
 }
 
 bridge::TunerError error_of(qvn_dvb_result result) noexcept
@@ -33,16 +33,21 @@ bridge::TunerError error_of(qvn_dvb_result result) noexcept
 std::vector<bridge::Delivery> received_by(const qvn_tuner* tuner)
 {
     std::vector<bridge::Delivery> received;
-    if (qvn_tuner_receives(tuner, QVN_DELIVERY_DVBT) != 0) {
-        received.push_back(bridge::Delivery::dvbt);
-    }
-    if (qvn_tuner_receives(tuner, QVN_DELIVERY_DVBT2) != 0) {
-        received.push_back(bridge::Delivery::dvbt2);
-    }
-    if (qvn_tuner_receives(tuner, QVN_DELIVERY_DVBC) != 0) {
-        received.push_back(bridge::Delivery::dvbc);
+    for (const bridge::DeliveryRow& row : bridge::DeliveryTable().rows()) {
+        if (qvn_tuner_receives(tuner, delivery_of(row.delivery))) {
+            received.push_back(row.delivery);
+        }
     }
     return received;
+}
+
+/// @return The limits of the frontend, or nothing where it gives no highest value or the ends are out of order.
+std::optional<bridge::Range> range_of(std::uint32_t lowest, std::uint32_t highest) noexcept
+{
+    if (highest == 0 || lowest > highest) {
+        return std::nullopt;
+    }
+    return bridge::Range{lowest, highest};
 }
 
 /// @return What the frontend and the device say of themselves.
@@ -51,17 +56,16 @@ bridge::Capabilities capabilities_of(const qvn_tuner* tuner, const qvn_device* d
     qvn_capabilities reported{};
     qvn_tuner_capabilities(tuner, &reported);
     bridge::Capabilities capabilities;
-    capabilities.vendor_id = description.vendor;
-    capabilities.product_id = description.product;
+    // The device gives zero for an identifier it has not read; here alone that becomes unknown.
+    if (description.vendor != 0) { capabilities.vendor_id = description.vendor; }
+    if (description.product != 0) { capabilities.product_id = description.product; }
     if (const char* driver = qvn_device_driver(device)) {
         capabilities.driver = driver;
     }
-    capabilities.frequency_min_hz = reported.frequency_min_hz;
-    capabilities.frequency_max_hz = reported.frequency_max_hz;
-    capabilities.symbol_rate_min = reported.symbol_rate_min;
-    capabilities.symbol_rate_max = reported.symbol_rate_max;
-    capabilities.multiple_stream = reported.multiple_stream != 0;
-    capabilities.fec_auto = reported.fec_auto != 0;
+    capabilities.frequency_hz = range_of(reported.frequency_min_hz, reported.frequency_max_hz);
+    capabilities.symbol_rate = range_of(reported.symbol_rate_min, reported.symbol_rate_max);
+    capabilities.multiple_plp = reported.multiple_stream;
+    capabilities.fec_auto = reported.fec_auto;
     return capabilities;
 }
 
@@ -129,13 +133,22 @@ bool KernelTuner::present()
     return _tuner != nullptr;
 }
 
+qvn_dvb_result KernelTuner::start(const bridge::TuneRequest& request) const
+{
+    if (const auto* terrestrial = request.terrestrial()) {
+        return qvn_tuner_tune_terrestrial(_tuner, delivery_of(terrestrial->delivery), terrestrial->frequency_hz, terrestrial->bandwidth_hz,
+                                          terrestrial->plp ? &*terrestrial->plp : nullptr);
+    }
+    const bridge::CableTune& cable = *request.cable();
+    return qvn_tuner_tune_cable(_tuner, cable.frequency_hz, cable.symbol_rate);
+}
+
 std::expected<void, bridge::TunerError> KernelTuner::tune(const bridge::TuneRequest& request)
 {
     if (!present()) {
         return std::unexpected(bridge::TunerError::removed);
     }
-    const qvn_dvb_result result = qvn_tuner_tune(_tuner, delivery_of(request.delivery), request.frequency_hz, request.bandwidth_hz,
-                                                 request.symbol_rate, request.plp ? &*request.plp : nullptr);
+    const qvn_dvb_result result = start(request);
     if (result != QVN_DVB_OK) {
         return std::unexpected(present() ? error_of(result) : bridge::TunerError::removed);
     }
@@ -167,13 +180,13 @@ bridge::Measures KernelTuner::measures()
         return {};
     }
     bridge::Measures measures;
-    if (read.has_strength != 0) {
+    if (read.has_strength) {
         measures.strength_mdbm = read.strength_mdbm;
     }
-    if (read.has_cnr != 0) {
+    if (read.has_cnr) {
         measures.cnr_mdb = read.cnr_mdb;
     }
-    if (read.has_quality != 0) {
+    if (read.has_quality) {
         measures.quality_percent = read.quality_percent;
     }
     return measures;
@@ -185,12 +198,12 @@ std::expected<bridge::TunerData, bridge::TunerError> KernelTuner::read(std::span
         return std::unexpected(bridge::TunerError::removed);
     }
     bridge::TunerData data;
-    int overflowed = 0;
+    bool overflowed = false;
     const qvn_dvb_result result = qvn_tuner_read(_tuner, buffer.data(), buffer.size(), &data.length, &overflowed);
     if (result != QVN_DVB_OK) {
         return std::unexpected(error_of(result));
     }
-    data.overflowed = overflowed != 0;
+    data.overflowed = overflowed;
     return data;
 }
 

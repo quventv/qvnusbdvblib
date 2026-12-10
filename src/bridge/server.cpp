@@ -37,6 +37,7 @@ constexpr std::uint32_t highest_frequency = 1'002'000'000;
 constexpr std::uint32_t lowest_symbol_rate = 100'000;
 constexpr std::uint32_t highest_symbol_rate = 12'000'000;
 constexpr std::array<std::uint32_t, 6> bandwidths{1'712'000, 5'000'000, 6'000'000, 7'000'000, 8'000'000, 10'000'000};
+constexpr std::array<std::string_view, 7> request_fields{"id", "command", "delivery_system", "frequency_hz", "bandwidth_hz", "symbol_rate", "plp"};
 
 std::string_view name_of(Server::State state) noexcept
 {
@@ -52,48 +53,34 @@ std::string_view name_of(Server::State state) noexcept
     std::unreachable();
 }
 
-std::string_view name_of(Delivery delivery) noexcept
+/// @return A range as the protocol writes it, or null where the tuner gave none.
+Json range_of(const std::optional<Range>& range)
 {
-    switch (delivery) {
-    case Delivery::dvbt: return "DVBT";
-    case Delivery::dvbt2: return "DVBT2";
-    case Delivery::dvbc: return "DVBC";
-    }
-    std::unreachable();
-}
-
-/// @return Whether a client of a version knows of a delivery system.
-bool known_to(int protocol, Delivery delivery) noexcept
-{
-    return delivery != Delivery::dvbc || protocol >= 3;
-}
-
-/// @return A pair of limits as the protocol writes it, or null where the driver gave none.
-Json range_of(std::uint32_t lowest, std::uint32_t highest)
-{
-    if (highest == 0) {
-        return nullptr;
-    }
-    return Json{{"min", lowest}, {"max", highest}};
+    return range ? Json{{"min", range->min}, {"max", range->max}} : Json(nullptr);
 }
 
 /// @return A USB identifier as four lowercase hexadecimal digits, or null for none.
 Json identifier_of(const std::optional<std::uint16_t>& identifier)
 {
-    if (!identifier || *identifier == 0) {
-        return nullptr;
-    }
-    return std::format("{:04x}", *identifier);
+    return identifier ? Json(std::format("{:04x}", *identifier)) : Json(nullptr);
+}
+
+/// @return A fact the tuner may not know, as the protocol writes it: true, false or null.
+Json flag_of(const std::optional<bool>& flag)
+{
+    return flag ? Json(*flag) : Json(nullptr);
 }
 
 /// Writes what a client of a version is told of the tuner itself.
-void identify(Json& message, const Tuner& tuner, int protocol)
+void identify(Json& message, const Tuner& tuner, PeerProtocol peer)
 {
+    const DeliveryTable table;
     message["name"] = tuner.name();
     Json systems = Json::array();
     for (const Delivery delivery : tuner.deliveries()) {
-        if (known_to(protocol, delivery)) {
-            systems.push_back(name_of(delivery));
+        const DeliveryRow& row = table.of(delivery);
+        if (peer.knows(row)) {
+            systems.push_back(row.name);
         }
     }
     message["delivery_systems"] = std::move(systems);
@@ -108,10 +95,9 @@ void describe(Json& message, const Tuner& tuner)
         usb = Json{{"vendor", identifier_of(capabilities.vendor_id)}, {"product", identifier_of(capabilities.product_id)}};
     }
     message["capabilities"] = Json{{"usb", std::move(usb)},
-        {"driver", capabilities.driver.empty() ? Json(nullptr) : Json(capabilities.driver)},
-        {"frequency_hz", range_of(capabilities.frequency_min_hz, capabilities.frequency_max_hz)},
-        {"symbol_rate", range_of(capabilities.symbol_rate_min, capabilities.symbol_rate_max)},
-        {"multiple_plp", capabilities.multiple_stream}, {"fec_auto", capabilities.fec_auto}};
+        {"driver", capabilities.driver ? Json(*capabilities.driver) : Json(nullptr)},
+        {"frequency_hz", range_of(capabilities.frequency_hz)}, {"symbol_rate", range_of(capabilities.symbol_rate)},
+        {"multiple_plp", flag_of(capabilities.multiple_plp)}, {"fec_auto", flag_of(capabilities.fec_auto)}};
 }
 /// @return The system's description of the last failure.
 std::string last_error()
@@ -144,60 +130,83 @@ private:
     int _descriptor;
 };
 
-/// @return A tune request from a message, or the name of the field that is wrong.
-std::expected<TuneRequest, std::string> tune_request(const Json& message, int protocol)
+/// @return The frequency a message names, or the name of the field if it is wrong.
+std::expected<std::uint32_t, std::string> frequency_of(const Json& message)
 {
-    for (const auto& [key, value] : message.items()) {
-        if (key != "id" && key != "command" && key != "delivery_system" && key != "frequency_hz" && key != "bandwidth_hz"
-            && key != "symbol_rate" && key != "plp") {
-            return std::unexpected(key);
-        }
-    }
-    TuneRequest request;
-    const auto delivery = message.find("delivery_system");
-    if (delivery == message.end() || (*delivery != "DVBT" && *delivery != "DVBT2" && !(*delivery == "DVBC" && known_to(protocol, Delivery::dvbc)))) {
-        return std::unexpected("delivery_system");
-    }
-    request.delivery = *delivery == "DVBT" ? Delivery::dvbt : *delivery == "DVBT2" ? Delivery::dvbt2 : Delivery::dvbc;
     const auto frequency = message.find("frequency_hz");
     if (frequency == message.end() || !frequency->is_number_unsigned() || frequency->get<std::uint64_t>() < lowest_frequency
         || frequency->get<std::uint64_t>() > highest_frequency) {
         return std::unexpected("frequency_hz");
     }
-    request.frequency_hz = frequency->get<std::uint32_t>();
-    const auto bandwidth = message.find("bandwidth_hz");
-    const auto rate = message.find("symbol_rate");
-    if (request.delivery == Delivery::dvbc) {
-        // A cable carrier has a symbol rate and no channel width.
-        if (bandwidth != message.end()) {
-            return std::unexpected("bandwidth_hz");
-        }
-        if (rate == message.end() || !rate->is_number_unsigned() || rate->get<std::uint64_t>() < lowest_symbol_rate
-            || rate->get<std::uint64_t>() > highest_symbol_rate) {
-            return std::unexpected("symbol_rate");
-        }
-        request.symbol_rate = rate->get<std::uint32_t>();
-    }
-    else {
-        if (rate != message.end()) {
-            return std::unexpected("symbol_rate");
-        }
-        if (bandwidth == message.end() || !bandwidth->is_number_unsigned()
-            || !std::ranges::contains(bandwidths, bandwidth->get<std::uint64_t>())) {
-            return std::unexpected("bandwidth_hz");
-        }
-        request.bandwidth_hz = bandwidth->get<std::uint32_t>();
-    }
-    if (const auto plp = message.find("plp"); plp != message.end()) {
-        // DVB-T has no pipes, so one named there is a mistake of the caller and not a thing to ignore.
-        if (request.delivery != Delivery::dvbt2 || !plp->is_number_unsigned() || plp->get<std::uint64_t>() > 255) {
-            return std::unexpected("plp");
-        }
-        request.plp = plp->get<std::uint8_t>();
-    }
-    return request;
+    return frequency->get<std::uint32_t>();
 }
 
+/// @return A terrestrial tune from a message, or the name of the field that is wrong.
+std::expected<TuneRequest, std::string> terrestrial_request(const Json& message, const DeliveryRow& row, std::uint32_t frequency)
+{
+    if (message.contains("symbol_rate")) {
+        return std::unexpected("symbol_rate");
+    }
+    const auto bandwidth = message.find("bandwidth_hz");
+    if (bandwidth == message.end() || !bandwidth->is_number_unsigned() || !std::ranges::contains(bandwidths, bandwidth->get<std::uint64_t>())) {
+        return std::unexpected("bandwidth_hz");
+    }
+    TerrestrialTune tune{.delivery = row.delivery, .frequency_hz = frequency, .bandwidth_hz = bandwidth->get<std::uint32_t>(), .plp = std::nullopt};
+    if (const auto plp = message.find("plp"); plp != message.end()) {
+        // A system with no pipes names none: a pipe there is a mistake of the caller and not a thing to ignore.
+        if (!row.pipes || !plp->is_number_unsigned() || plp->get<std::uint64_t>() > 255) {
+            return std::unexpected("plp");
+        }
+        tune.plp = plp->get<std::uint8_t>();
+    }
+    return TuneRequest(tune);
+}
+
+/// @return A cable tune from a message, or the name of the field that is wrong.
+std::expected<TuneRequest, std::string> cable_request(const Json& message, const DeliveryRow& row, std::uint32_t frequency)
+{
+    if (message.contains("bandwidth_hz")) {
+        return std::unexpected("bandwidth_hz");
+    }
+    const auto rate = message.find("symbol_rate");
+    if (rate == message.end() || !rate->is_number_unsigned() || rate->get<std::uint64_t>() < lowest_symbol_rate
+        || rate->get<std::uint64_t>() > highest_symbol_rate) {
+        return std::unexpected("symbol_rate");
+    }
+    if (!row.pipes && message.contains("plp")) {
+        return std::unexpected("plp");
+    }
+    return TuneRequest(CableTune{.frequency_hz = frequency, .symbol_rate = rate->get<std::uint32_t>()});
+}
+
+/// @return A tune request from a message, or the name of the field that is wrong.
+std::expected<TuneRequest, std::string> tune_request(const Json& message, PeerProtocol peer)
+{
+    for (const auto& [key, value] : message.items()) {
+        if (!std::ranges::contains(request_fields, std::string_view(key))) {
+            return std::unexpected(key);
+        }
+    }
+    const DeliveryTable table;
+    const auto name = message.find("delivery_system");
+    const DeliveryRow* row = nullptr;
+    if (name != message.end() && name->is_string()) {
+        const auto text = name->get<std::string>();
+        row = table.named(text);
+    }
+    if (row == nullptr || !peer.knows(*row)) {
+        return std::unexpected("delivery_system");
+    }
+    const auto frequency = frequency_of(message);
+    if (!frequency) {
+        return std::unexpected(frequency.error());
+    }
+    switch (row->shape) {
+    case TuneShape::terrestrial: return terrestrial_request(message, *row, *frequency);
+    case TuneShape::cable: return cable_request(message, *row, *frequency);
+    }
+    std::unreachable();
+}
 }  // namespace
 
 /// What the one client is doing with the tuner.
@@ -543,7 +552,7 @@ void Server::handle_opening(Connection& connection, const std::string& line)
         _log.write(LogLevel::info, "a connection was refused: {}", error);
         reply["ok"] = false;
         reply["error"] = error;
-        reply["protocol"] = protocol_version;
+        reply["protocol"] = PeerProtocol::newest;
         connection.send(reply);
         connection.close_after_flush();
     };
@@ -551,10 +560,10 @@ void Server::handle_opening(Connection& connection, const std::string& line)
         return refuse("message.malformed");
     }
     const auto offered = message.find("protocol");
-    if (offered == message.end() || !offered->is_number_integer() || *offered < oldest_protocol || *offered > protocol_version) {
+    if (offered == message.end() || !offered->is_number_integer() || !PeerProtocol::speaks(offered->get<std::int64_t>())) {
         return refuse("protocol.unsupported");
     }
-    const int peer = offered->get<int>();
+    const PeerProtocol peer(offered->get<int>());
     const Json role = message.value("role", Json());
     const bool control = role == "control";
     if (!control && role != "stream") {
@@ -577,7 +586,7 @@ void Server::handle_opening(Connection& connection, const std::string& line)
     if (place == _opening.end()) {
         return;
     }
-    connection.send(Json{{"ok", true}, {"protocol", peer}, {"server", "qvnusbdvb"}});
+    connection.send(Json{{"ok", true}, {"protocol", peer.version()}, {"server", "qvnusbdvb"}});
     if (control) {
         _control_protocol = peer;
     }
@@ -618,7 +627,7 @@ void Server::handle_request(const std::string& line)
 
     if (command == "info") {
         identify(reply, _tuner, _control_protocol);
-        if (_control_protocol >= 3) {
+        if (_control_protocol.has_capabilities()) {
             describe(reply, _tuner);
         }
         reply["state"] = name_of(_session->state);
@@ -637,7 +646,7 @@ void Server::handle_request(const std::string& line)
             if (measures.cnr_mdb) {
                 reply["cnr_mdb"] = *measures.cnr_mdb;
             }
-            if (measures.quality_percent && _control_protocol >= 3) {
+            if (measures.quality_percent && _control_protocol.has_quality()) {
                 reply["quality_percent"] = *measures.quality_percent;
             }
         }
@@ -659,7 +668,7 @@ void Server::handle_request(const std::string& line)
         return answer("device.removed");
     }
     const auto request = tune_request(message, _control_protocol);
-    if (!request || !std::ranges::contains(_tuner.deliveries(), request->delivery)) {
+    if (!request || !std::ranges::contains(_tuner.deliveries(), request->delivery())) {
         reply["field"] = request ? std::string("delivery_system") : request.error();
         return answer("request.invalid");
     }
@@ -674,7 +683,7 @@ void Server::handle_request(const std::string& line)
     _session->failing_since.reset();
     _session->lock_deadline = Clock::now() + _options.lock_timeout;
     _session->next_signal = Clock::now();
-    _log.write(LogLevel::info, "tuning {} Hz", request->frequency_hz);
+    _log.write(LogLevel::info, "tuning {} Hz", request->frequency_hz());
     answer(nullptr);
 }
 

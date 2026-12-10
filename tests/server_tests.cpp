@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -33,6 +34,7 @@ using qvn::bridge::Signal;
 using qvn::bridge::TunerError;
 using qvn::testing::BridgeClient;
 using qvn::testing::check;
+using qvn::testing::require;
 using qvn::testing::eventually;
 
 namespace {
@@ -100,9 +102,9 @@ public:
         if (tune_error >= 0) {
             return std::unexpected(static_cast<TunerError>(tune_error.load()));
         }
-        tuned_hz = request.frequency_hz;
-        tuned_symbol_rate = request.symbol_rate;
-        tuned_plp = request.plp ? int{*request.plp} : -1;
+        tuned_hz = request.frequency_hz();
+        tuned_symbol_rate = request.cable() ? request.cable()->symbol_rate : 0;
+        tuned_plp = request.terrestrial() && request.terrestrial()->plp ? int{*request.terrestrial()->plp} : -1;
         streaming = true;
         return {};
     }
@@ -175,7 +177,7 @@ struct Running {
                      std::chrono::milliseconds fault_grace = 2s, const qvn::Log& log = quiet)
     {
         auto listening = Server::listen(log, tuner, ServerOptions{folder.socket(), lock_timeout, backlog, fault_grace});
-        check(listening.has_value(), "the server to listen");
+        require(listening.has_value(), "the server to listen");
         server = std::move(*listening);
         thread = std::jthread([this](const std::stop_token& stop) { server->run(stop); });
     }
@@ -423,7 +425,7 @@ void ends_with_its_device()
     Folder folder;
     ScriptedTuner tuner;
     auto listening = Server::listen(quiet, tuner, ServerOptions{.socket = folder.socket(), .ends_with_device = true});
-    check(listening.has_value(), "the server to listen");
+    require(listening.has_value(), "the server to listen");
     std::atomic<int> ended = -1;
     std::jthread thread([&](const std::stop_token& stop) { ended = (*listening)->run(stop) ? 1 : 0; });
     BridgeClient control(folder.socket());
@@ -453,7 +455,7 @@ void a_supervised_server_ends_with_an_idle_device()
     const Folder folder;
     ScriptedTuner tuner;
     auto listening = Server::listen(quiet, tuner, ServerOptions{.socket = folder.socket(), .ends_with_device = true});
-    check(listening.has_value(), "the server to listen");
+    require(listening.has_value(), "the server to listen");
     if (!listening) {
         return;
     }
@@ -703,12 +705,10 @@ void capabilities_of_the_tuner()
     described.vendor_id = 0x0FE9;
     described.product_id = 0x00A1;
     described.driver = "si2168";
-    described.frequency_min_hz = 48'000'000;
-    described.frequency_max_hz = 870'000'000;
-    described.symbol_rate_min = 1'000'000;
-    described.symbol_rate_max = 7'200'000;
-    described.multiple_stream = true;
-    described.fec_auto = true;
+    described.frequency_hz = qvn::bridge::Range{48'000'000, 870'000'000};
+    described.symbol_rate = qvn::bridge::Range{1'000'000, 7'200'000};
+    described.multiple_plp = true;
+    described.fec_auto = false;
     running.tuner.describe(described);
     {
         const auto control = running.open("control");
@@ -719,7 +719,7 @@ void capabilities_of_the_tuner()
         check(capabilities.value("driver", std::string()) == "si2168", "the driver");
         check(capabilities.value("frequency_hz", json()) == json({{"min", 48'000'000}, {"max", 870'000'000}}), "the frequency limits");
         check(capabilities.value("symbol_rate", json()) == json({{"min", 1'000'000}, {"max", 7'200'000}}), "the symbol rate limits");
-        check(capabilities.value("multiple_plp", false) && capabilities.value("fec_auto", false), "the two flags");
+        check(capabilities.value("multiple_plp", json()) == json(true) && capabilities.value("fec_auto", json()) == json(false), "the two flags, each as it was stated");
     }
     {
         const auto control = running.open("control", {}, 2);
@@ -736,7 +736,7 @@ void capabilities_a_driver_does_not_give()
     check(bare.value("usb", json(1)).is_null() && bare.value("driver", json(1)).is_null() && bare.value("frequency_hz", json(1)).is_null()
               && bare.value("symbol_rate", json(1)).is_null(),
           "null where the tuner gives nothing, got " + bare.dump());
-    check(!bare.value("multiple_plp", true) && !bare.value("fec_auto", true), "both flags false");
+    check(bare.value("multiple_plp", json(1)).is_null() && bare.value("fec_auto", json(1)).is_null(), "both flags null where the tuner does not know them");
 
     qvn::bridge::Capabilities partial;
     partial.product_id = 0x0005;
@@ -748,18 +748,17 @@ void capabilities_a_driver_does_not_give()
     zero.vendor_id = 0;
     zero.product_id = 0;
     running.tuner.describe(zero);
-    const json none = ask(*control, {{"command", "info"}}).value("capabilities", json::object()).value("usb", json(1));
-    check(none == json({{"vendor", nullptr}, {"product", nullptr}}), "identifiers of zero to be null, got " + none.dump());
+    const json zeros = ask(*control, {{"command", "info"}}).value("capabilities", json::object()).value("usb", json(1));
+    check(zeros == json({{"vendor", "0000"}, {"product", "0000"}}), "an identifier of zero to be told as it is, got " + zeros.dump());
 
-    qvn::bridge::Capabilities one_sided;
-    one_sided.frequency_min_hz = 48'000'000;
-    one_sided.symbol_rate_min = 1'000'000;
-    running.tuner.describe(one_sided);
+    qvn::bridge::Capabilities stated;
+    stated.frequency_hz = qvn::bridge::Range{1, 1};
+    stated.multiple_plp = false;
+    running.tuner.describe(stated);
     const json limits = ask(*control, {{"command", "info"}}).value("capabilities", json::object());
-    check(limits.value("frequency_hz", json(1)).is_null() && limits.value("symbol_rate", json(1)).is_null(),
-          "a range with no highest value to be null, got " + limits.dump());
+    check(limits.value("frequency_hz", json()) == json({{"min", 1}, {"max", 1}}) && limits.value("multiple_plp", json(1)) == json(false),
+          "a range of one value and a false flag to be told as they are, got " + limits.dump());
 }
-
 void cable_carriers()
 {
     Running running;
@@ -861,6 +860,33 @@ void quality_is_not_told_to_version_two()
     const json status = ask(*control, {{"command", "status"}});
     check(!status.contains("quality_percent") && status.value("strength_mdbm", 0) == -42'000, "a version 2 client to read its fields alone, got " + status.dump());
 }
+void delivery_table_and_peer_protocol()
+{
+    using qvn::bridge::Delivery;
+    using qvn::bridge::PeerProtocol;
+    const qvn::bridge::DeliveryTable table;
+
+    check(table.rows().size() == static_cast<std::size_t>(qvn::bridge::last_delivery) + 1, "a row for each system");
+    for (std::size_t index = 0; index < table.rows().size(); ++index) {
+        const auto& row = table.rows()[index];
+        check(static_cast<std::size_t>(row.delivery) == index, "the rows to follow the order of the enumerators");
+        check(!row.name.empty() && table.named(row.name) == &row, "each name to find its own row alone");
+        check(&table.of(row.delivery) == &row, "each system to find its row");
+    }
+    check(table.named("DVBS") == nullptr && table.named("") == nullptr && table.named("dvbt") == nullptr && table.named("DVBT ") == nullptr,
+          "a name no system has to find no row");
+
+    const PeerProtocol two(2);
+    const PeerProtocol three(3);
+    check(two.knows(table.of(Delivery::dvbt)) && two.knows(table.of(Delivery::dvbt2)) && !two.knows(table.of(Delivery::dvbc)), "version 2 to know terrestrial systems alone");
+    check(three.knows(table.of(Delivery::dvbt)) && three.knows(table.of(Delivery::dvbt2)) && three.knows(table.of(Delivery::dvbc)), "version 3 to know them all");
+    check(!two.has_capabilities() && three.has_capabilities() && !two.has_quality() && three.has_quality(), "the capabilities and the quality for version 3 alone");
+    check(PeerProtocol::speaks(2) && PeerProtocol::speaks(3), "the versions the server speaks");
+    for (const std::int64_t refused : {std::int64_t{1}, std::int64_t{0}, std::int64_t{4}, std::int64_t{-2}, std::numeric_limits<std::int64_t>::min(),
+             std::numeric_limits<std::int64_t>::max()}) {
+        check(!PeerProtocol::speaks(refused), "version " + std::to_string(refused) + " not to be spoken");
+    }
+}
 int main(int argc, char* argv[])
 {
     return qvn::testing::run_case(argc, argv, {
@@ -892,5 +918,6 @@ int main(int argc, char* argv[])
         {"cable_is_for_version_three_and_a_cable_tuner", cable_is_for_version_three_and_a_cable_tuner},
         {"quality_of_reception", quality_of_reception},
         {"quality_is_not_told_to_version_two", quality_is_not_told_to_version_two},
+        {"delivery_table_and_peer_protocol", delivery_table_and_peer_protocol},
     });
 }

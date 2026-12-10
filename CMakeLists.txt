@@ -4,8 +4,8 @@ project(qvnusbdvb VERSION 0.2.0 LANGUAGES C CXX)
 
 set(QVN_SANITIZE "" CACHE STRING "Sanitizers for every target: address,undefined or thread")
 
-# The imported Linux code is C11; our own C files may be built as another standard (23) with QVN_OWN_C_STANDARD.
-set(QVN_OWN_C_STANDARD "" CACHE STRING "C standard of the C files this project wrote (for example 23); empty keeps C11")
+# The imported Linux code is C11; the C files this project wrote are built as C23, or as C11 with an empty QVN_OWN_C_STANDARD.
+set(QVN_OWN_C_STANDARD "23" CACHE STRING "C standard of the C files this project wrote; empty keeps C11")
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 # C++26 where the compiler offers it, C++23 otherwise.
@@ -103,7 +103,8 @@ if(BUILD_TESTING)
         passing_and_lasting_status_faults slow_stream_client
         stream_close_reasons client_that_leaves silent_connections socket_files a_run_that_cannot_wait
         versions_of_the_protocol capabilities_of_the_tuner capabilities_a_driver_does_not_give cable_carriers
-        cable_is_for_version_three_and_a_cable_tuner quality_of_reception quality_is_not_told_to_version_two)
+        cable_is_for_version_three_and_a_cable_tuner quality_of_reception quality_is_not_told_to_version_two
+        delivery_table_and_peer_protocol)
 endif()
 
 if(NOT APPLE)
@@ -226,7 +227,7 @@ if(BUILD_TESTING)
     set_tests_properties(serve_without_a_device PROPERTIES
         PASS_REGULAR_EXPRESSION "no supported tuner is attached" SKIP_REGULAR_EXPRESSION "a tuner is plugged in" TIMEOUT 60)
     add_test(NAME devices_lists_what_the_drivers_support COMMAND qvnusbdvb devices)
-    set_tests_properties(devices_lists_what_the_drivers_support PROPERTIES PASS_REGULAR_EXPRESSION "[0-9]+ device[(]s[)] listed" TIMEOUT 60)
+    set_tests_properties(devices_lists_what_the_drivers_support PROPERTIES PASS_REGULAR_EXPRESSION "Devices listed: [0-9]+" TIMEOUT 60)
     add_test(NAME probe_usage COMMAND qvnusbdvb probe --log loud)
     set_tests_properties(probe_usage PROPERTIES WILL_FAIL TRUE TIMEOUT 30)
     add_test(NAME probe_refuses_a_missing_firmware_folder COMMAND qvnusbdvb probe --firmware ${CMAKE_BINARY_DIR}/nowhere)

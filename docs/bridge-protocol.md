@@ -106,12 +106,12 @@ For version 3 the reply to `info` carries what the tuner says of itself before a
 
 | Field | Value |
 |---|---|
-| `usb` | `{"vendor","product"}`, each four lowercase hexadecimal digits or `null` where the device has none; `null` when it has neither |
+| `usb` | `{"vendor","product"}`, each four lowercase hexadecimal digits or `null` where the tuner does not know it; `null` when it knows neither |
 | `driver` | the name of the driver that serves the device, or `null` |
-| `frequency_hz` | `{"min","max"}` in hertz, or `null` when the driver states no highest value |
-| `symbol_rate` | `{"min","max"}` in bauds, or `null` when the driver states no highest value |
-| `multiple_plp` | whether the frontend selects among the pipes of a multiple-stream carrier |
-| `fec_auto` | whether the frontend detects the error correction itself |
+| `frequency_hz` | `{"min","max"}` in hertz, the lower not above the higher, or `null` when the driver states no usable limits |
+| `symbol_rate` | `{"min","max"}` in bauds, the lower not above the higher, or `null` when the driver states no usable limits |
+| `multiple_plp` | whether the frontend selects among the pipes of a multiple-stream carrier: `true`, `false`, or `null` where the tuner does not know |
+| `fec_auto` | whether the frontend detects the error correction itself: `true`, `false`, or `null` where the tuner does not know |
 
 The counters belong to the control connection: they start at zero when it opens and are not reset by
 `tune`. `stream_bytes` counts what was queued for the stream connection, `discarded_bytes` what arrived

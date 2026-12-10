@@ -4,7 +4,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/quventv/qvnusbdvblib/ci.yml?label=CI&logo=github)](https://github.com/quventv/qvnusbdvblib/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/github/license/quventv/qvnusbdvblib?label=licence)](LICENSE)
-![C11](https://img.shields.io/badge/C-11-A8B9CC?logo=c&logoColor=black)
+![C23](https://img.shields.io/badge/C-23-A8B9CC?logo=c&logoColor=black)
 ![C++26](https://img.shields.io/badge/C%2B%2B-26%20%7C%2023-00599C?logo=cplusplus&logoColor=white)
 ![CMake 3.31+](https://img.shields.io/badge/CMake-3.31%2B-064F8C?logo=cmake&logoColor=white)
 ![libusb 1.0.30+](https://img.shields.io/badge/libusb-1.0.30%2B-555555)
@@ -27,7 +27,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The configuration step downloads Linux, webcamd and nlohmann/json at fixed versions into the build folder. The C files of the project build as C11; `-DQVN_OWN_C_STANDARD=23` builds them as C23, and the imported Linux code stays C11. `-DQVN_SANITIZE=address,undefined` or `thread` builds with sanitizers; the thread sanitizer leaves the drivers out.
+The configuration step downloads Linux, webcamd and nlohmann/json at fixed versions into the build folder. The C files of the project build as C23 and the imported Linux code stays C11; `-DQVN_OWN_C_STANDARD=` with no value builds the project's own files as C11 too. `-DQVN_SANITIZE=address,undefined` or `thread` builds with sanitizers; the thread sanitizer leaves the drivers out.
 
 ## Usage
 

@@ -14,7 +14,9 @@
 #include <qvnusbdvb/kernel.h>
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <print>
 #include <string>
 #include <thread>
@@ -38,7 +40,7 @@ using qvn::testing::Streaming;
 namespace {
 
 const qvn::Log quiet(qvn::LogLevel::error);
-constexpr TuneRequest channel{qvn::bridge::Delivery::dvbt, 498'000'000, 8'000'000};
+const TuneRequest channel{qvn::bridge::TerrestrialTune{.delivery = qvn::bridge::Delivery::dvbt, .frequency_hz = 498'000'000, .bandwidth_hz = 8'000'000}};
 
 /// A simulated stick with its two chips.
 struct Stick {
@@ -192,7 +194,7 @@ void tunes_locks_and_streams()
     std::this_thread::sleep_for(100ms);
     check((*tuner)->read(buffer).value_or(qvn::bridge::TunerData{.length = 1}).length == 0, "nothing after a stop");
 
-    check((*tuner)->tune({qvn::bridge::Delivery::dvbt2, 522'000'000, 8'000'000}).has_value(), "another channel");
+    check((*tuner)->tune(qvn::bridge::TerrestrialTune{.delivery = qvn::bridge::Delivery::dvbt2, .frequency_hz = 522'000'000, .bandwidth_hz = 8'000'000}).has_value(), "another channel");
     check(locks(**tuner), "a lock in DVB-T2");
     const Continuity again = stream(**tuner, 2'000);
     check(again.packets >= 2'000 && again.broken == 0, "packets again");
@@ -218,7 +220,8 @@ void selects_a_pipe()
     std::this_thread::sleep_for(100ms);
     check(stick.demodulator.pipe == SimulatedDemodulator::no_selection, "no pipe selection in DVB-T");
     const auto selects = [&](std::optional<std::uint8_t> plp, int expected) {
-        const qvn::bridge::TuneRequest request{qvn::bridge::Delivery::dvbt2, 522'000'000, 8'000'000, plp};
+        const qvn::bridge::TuneRequest request{
+            qvn::bridge::TerrestrialTune{.delivery = qvn::bridge::Delivery::dvbt2, .frequency_hz = 522'000'000, .bandwidth_hz = 8'000'000, .plp = plp}};
         check((*tuner)->tune(request).has_value(), "the tune");
         check(eventually([&] { return stick.demodulator.pipe == expected; }),
               "pipe " + std::to_string(expected) + " to reach the demodulator, got " + std::to_string(stick.demodulator.pipe.load()));
@@ -241,10 +244,12 @@ void says_what_it_is()
         return;
     }
     const qvn::bridge::Capabilities capabilities = (*tuner)->capabilities();
-    check(capabilities.vendor_id == description.vendor && capabilities.product_id == description.product, "the identifiers of the device");
-    check(!capabilities.driver.empty(), "the name of the driver that serves the device");
-    check(capabilities.frequency_max_hz > capabilities.frequency_min_hz && capabilities.frequency_min_hz > 0, "the frequency limits of the frontend");
-    check(capabilities.symbol_rate_max > capabilities.symbol_rate_min, "the symbol rate limits of the frontend, which has cable");
+    check(capabilities.vendor_id == std::optional<std::uint16_t>(description.vendor) && capabilities.product_id == std::optional<std::uint16_t>(description.product),
+          "the identifiers of the device");
+    check(capabilities.driver.has_value() && !capabilities.driver->empty(), "the name of the driver that serves the device");
+    check(capabilities.frequency_hz.has_value() && capabilities.frequency_hz->max > capabilities.frequency_hz->min, "the frequency limits of the frontend");
+    check(capabilities.symbol_rate.has_value() && capabilities.symbol_rate->max > capabilities.symbol_rate->min, "the symbol rate limits of the frontend, which has cable");
+    check(capabilities.multiple_plp.has_value() && capabilities.fec_auto.has_value(), "the two abilities, which the frontend always states");
 }
 
 void no_signal()

@@ -4,31 +4,69 @@
 
 #pragma once
 
+#include "delivery.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace qvn::bridge {
 
-/// The delivery system to tune in.
-enum class Delivery { dvbt, dvbt2, dvbc };
-
-/// What to tune.
-struct TuneRequest {
+/// A terrestrial carrier: a channel width and, for DVB-T2, a pipe.
+struct TerrestrialTune {
+    /// DVB-T or DVB-T2.
     Delivery delivery = Delivery::dvbt;
     std::uint32_t frequency_hz = 0;
-    /// The channel bandwidth of a terrestrial multiplex; zero for cable.
+    /// The channel bandwidth.
     std::uint32_t bandwidth_hz = 0;
-    /// The symbol rate in bauds of a cable carrier; zero otherwise.
-    std::uint32_t symbol_rate = 0;
     /// The physical layer pipe of a DVB-T2 multiplex; absent leaves the choice to the demodulator.
     std::optional<std::uint8_t> plp = std::nullopt;
 };
 
+/// A cable carrier: a symbol rate, the modulation and the error correction being the demodulator's to detect.
+struct CableTune {
+    std::uint32_t frequency_hz = 0;
+    /// The symbol rate in bauds.
+    std::uint32_t symbol_rate = 0;
+};
+
+/// What to tune: one of the forms, so that a width on a cable carrier or a rate on a terrestrial one cannot be made.
+class TuneRequest final {
+public:
+    /// @param form A terrestrial carrier.
+    TuneRequest(const TerrestrialTune& form) : form_(form) {}
+
+    /// @param form A cable carrier.
+    TuneRequest(const CableTune& form) : form_(form) {}
+
+    /// @return The system the carrier belongs to.
+    [[nodiscard]] Delivery delivery() const noexcept { return std::visit(DeliveryOf{}, form_); }
+
+    /// @return The centre frequency in hertz.
+    [[nodiscard]] std::uint32_t frequency_hz() const noexcept
+    {
+        return std::visit([](const auto& form) noexcept { return form.frequency_hz; }, form_);
+    }
+
+    /// @return The terrestrial form, or null for a cable carrier.
+    [[nodiscard]] const TerrestrialTune* terrestrial() const noexcept { return std::get_if<TerrestrialTune>(&form_); }
+
+    /// @return The cable form, or null for a terrestrial carrier.
+    [[nodiscard]] const CableTune* cable() const noexcept { return std::get_if<CableTune>(&form_); }
+
+private:
+    struct DeliveryOf {
+        [[nodiscard]] Delivery operator()(const TerrestrialTune& form) const noexcept { return form.delivery; }
+        [[nodiscard]] Delivery operator()(const CableTune&) const noexcept { return Delivery::dvbc; }
+    };
+
+    std::variant<TerrestrialTune, CableTune> form_;
+};
 /// What the demodulator receives.
 enum class Signal { none, carrier, locked };
 
@@ -42,25 +80,28 @@ struct Measures {
     std::optional<std::uint8_t> quality_percent = std::nullopt;
 };
 
-/// What a tuner says of itself, before any tuning.
-struct Capabilities {
-    /// The USB identifiers of the device, where it has them.
-    std::optional<std::uint16_t> vendor_id = std::nullopt;
-    std::optional<std::uint16_t> product_id = std::nullopt;
-    /// The name of the driver that serves the device; empty where none is named.
-    std::string driver;
-    /// The lowest and highest centre frequency in hertz; the highest is zero where the driver gives none.
-    std::uint32_t frequency_min_hz = 0;
-    std::uint32_t frequency_max_hz = 0;
-    /// The lowest and highest symbol rate in bauds; the highest is zero where the driver gives none.
-    std::uint32_t symbol_rate_min = 0;
-    std::uint32_t symbol_rate_max = 0;
-    /// Whether the frontend selects among the pipes of a multiple-stream carrier.
-    bool multiple_stream = false;
-    /// Whether the frontend detects the error correction itself.
-    bool fec_auto = false;
+/// An inclusive range of a quantity, the lower end not above the higher.
+struct Range {
+    std::uint32_t min = 0;
+    std::uint32_t max = 0;
 };
 
+/// What a tuner says of itself, before any tuning; each field is nothing where the tuner does not know it.
+struct Capabilities {
+    /// The USB identifiers of the device.
+    std::optional<std::uint16_t> vendor_id = std::nullopt;
+    std::optional<std::uint16_t> product_id = std::nullopt;
+    /// The name of the driver that serves the device.
+    std::optional<std::string> driver = std::nullopt;
+    /// The centre frequencies the frontend covers, in hertz.
+    std::optional<Range> frequency_hz = std::nullopt;
+    /// The symbol rates the frontend covers, in bauds.
+    std::optional<Range> symbol_rate = std::nullopt;
+    /// Whether the frontend selects among the pipes of a multiple-stream carrier.
+    std::optional<bool> multiple_plp = std::nullopt;
+    /// Whether the frontend detects the error correction itself.
+    std::optional<bool> fec_auto = std::nullopt;
+};
 /// Why a tuner could not do what was asked.
 enum class TunerError {
     /// The demodulator has not started, so there is nothing to report yet.

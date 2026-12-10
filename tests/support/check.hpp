@@ -31,6 +31,22 @@ inline void check(bool condition, std::string_view what, std::source_location wh
     }
 }
 
+/// Thrown by `require` to end the running case at the failed check.
+struct CaseEnded final {};
+
+/// Records a check and ends the case when it does not hold, for what the rest of the case cannot go on without.
+/// @param condition What must be true.
+/// @param what The expectation, printed when it does not hold.
+/// @param where The place of the check.
+/// @exception CaseEnded The condition does not hold.
+inline void require(bool condition, std::string_view what, std::source_location where = std::source_location::current())
+{
+    check(condition, what, where);
+    if (!condition) {
+        throw CaseEnded{};
+    }
+}
+
 /// Asks until something holds.
 /// @param condition What to wait for.
 /// @param within How long to wait; only a case that is failing spends it.
@@ -60,7 +76,11 @@ inline int run_case(int argc, char* argv[], const std::map<std::string_view, std
         std::println(stderr, "usage: {} <case>", argv[0]);
         return 2;
     }
-    chosen->second();
+    try {
+        chosen->second();
+    } catch (const CaseEnded&) {
+        // The failed check is already printed and recorded.
+    }
     return case_holds ? 0 : 1;
 }
 

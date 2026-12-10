@@ -29,8 +29,20 @@ struct qvn_tuner {
 	/* The block counters of the previous measure, from which the quality is taken. */
 	uint64_t blocks_total;
 	uint64_t blocks_error;
-	int blocks_known;
+	bool blocks_known;
 };
+
+/* Each delivery system the library tunes, with the number the kernel gives it. */
+static const struct {
+	enum qvn_delivery delivery;
+	uint32_t system;
+} qvn_systems[] = {
+	{ QVN_DELIVERY_DVBT, SYS_DVBT },
+	{ QVN_DELIVERY_DVBT2, SYS_DVBT2 },
+	{ QVN_DELIVERY_DVBC, SYS_DVBC_ANNEX_A },
+};
+
+#define QVN_SYSTEM_COUNT (sizeof(qvn_systems) / sizeof(qvn_systems[0]))
 
 static enum qvn_dvb_result
 qvn_result_of(int error)
@@ -59,6 +71,7 @@ qvn_tuner_open(void)
 	struct dtv_property systems = { .cmd = DTV_ENUM_DELSYS };
 	struct dtv_properties listing = { .num = 1, .props = &systems };
 	u32 i;
+	size_t row;
 
 	if (tuner == NULL)
 		return (NULL);
@@ -81,12 +94,10 @@ qvn_tuner_open(void)
 		.fec_auto = (info.caps & FE_CAN_FEC_AUTO) != 0,
 	};
 	for (i = 0; i < systems.u.buffer.len && i < sizeof(systems.u.buffer.data); i++) {
-		if (systems.u.buffer.data[i] == SYS_DVBT)
-			tuner->receives |= 1U << QVN_DELIVERY_DVBT;
-		else if (systems.u.buffer.data[i] == SYS_DVBT2)
-			tuner->receives |= 1U << QVN_DELIVERY_DVBT2;
-		else if (systems.u.buffer.data[i] == SYS_DVBC_ANNEX_A)
-			tuner->receives |= 1U << QVN_DELIVERY_DVBC;
+		for (row = 0; row < QVN_SYSTEM_COUNT; row++) {
+			if (systems.u.buffer.data[i] == qvn_systems[row].system)
+				tuner->receives |= 1U << qvn_systems[row].delivery;
+		}
 	}
 	return (tuner);
 }
@@ -115,7 +126,7 @@ qvn_tuner_name(const struct qvn_tuner *tuner)
 	return (tuner->name);
 }
 
-int
+bool
 qvn_tuner_receives(const struct qvn_tuner *tuner, enum qvn_delivery delivery)
 {
 	return ((tuner->receives & (1U << delivery)) != 0);
@@ -130,32 +141,50 @@ qvn_tuner_capabilities(const struct qvn_tuner *tuner, struct qvn_capabilities *c
 /* The most properties one tuning sets. */
 #define QVN_TUNE_PROPERTIES 12
 
+/* The properties of one tuning, with the count and whether one did not fit. */
+struct qvn_properties {
+	struct dtv_property items[QVN_TUNE_PROPERTIES];
+	uint32_t count;
+	bool overflowed;
+};
+
 static void
-qvn_set(struct dtv_properties *request, uint32_t command, uint32_t data)
+qvn_add(struct qvn_properties *list, uint32_t command, uint32_t data)
 {
-	request->props[request->num++] = (struct dtv_property){ .cmd = command, .u.data = data };
+	if (list->count >= QVN_TUNE_PROPERTIES) {
+		list->overflowed = true;
+		return;
+	}
+	list->items[list->count++] = (struct dtv_property){ .cmd = command, .u.data = data };
 }
 
+/* Every delivery system is in the table, so a miss cannot happen. */
 static uint32_t
 qvn_system_of(enum qvn_delivery delivery)
 {
-	switch (delivery) {
-	case QVN_DELIVERY_DVBT2:
-		return (SYS_DVBT2);
-	case QVN_DELIVERY_DVBC:
-		return (SYS_DVBC_ANNEX_A);
-	case QVN_DELIVERY_DVBT:
-		break;
+	size_t row;
+
+	for (row = 0; row < QVN_SYSTEM_COUNT; row++) {
+		if (qvn_systems[row].delivery == delivery)
+			return (qvn_systems[row].system);
 	}
-	return (SYS_DVBT);
+	__builtin_unreachable();
 }
 
-enum qvn_dvb_result
-qvn_tuner_tune(struct qvn_tuner *tuner, enum qvn_delivery delivery, uint32_t frequency_hz, uint32_t bandwidth_hz,
-    uint32_t symbol_rate, const uint8_t *plp)
+/* Starts the properties of a tuning: the system and the centre frequency. */
+static void
+qvn_begin(struct qvn_properties *list, enum qvn_delivery delivery, uint32_t frequency_hz)
 {
-	struct dtv_property properties[QVN_TUNE_PROPERTIES];
-	struct dtv_properties request = { .num = 0, .props = properties };
+	qvn_add(list, DTV_CLEAR, 0);
+	qvn_add(list, DTV_DELIVERY_SYSTEM, qvn_system_of(delivery));
+	qvn_add(list, DTV_FREQUENCY, frequency_hz);
+}
+
+/* Sets the properties and asks the demux for the whole multiplex. */
+static enum qvn_dvb_result
+qvn_tune(struct qvn_tuner *tuner, struct qvn_properties *list)
+{
+	struct dtv_properties request = { .num = list->count, .props = list->items };
 	struct dmx_pes_filter_params filter = {
 		.pid = QVN_WHOLE_MULTIPLEX,
 		.input = DMX_IN_FRONTEND,
@@ -165,29 +194,46 @@ qvn_tuner_tune(struct qvn_tuner *tuner, enum qvn_delivery delivery, uint32_t fre
 	};
 	int error;
 
-	qvn_set(&request, DTV_CLEAR, 0);
-	qvn_set(&request, DTV_DELIVERY_SYSTEM, qvn_system_of(delivery));
-	qvn_set(&request, DTV_FREQUENCY, frequency_hz);
-	if (delivery == QVN_DELIVERY_DVBC) {
-		/* A cable carrier is told by its symbol rate; the rest is the demodulator's own detection. */
-		qvn_set(&request, DTV_SYMBOL_RATE, symbol_rate);
-		qvn_set(&request, DTV_MODULATION, QAM_AUTO);
-		qvn_set(&request, DTV_INNER_FEC, FEC_AUTO);
-		qvn_set(&request, DTV_INVERSION, INVERSION_AUTO);
-	} else {
-		qvn_set(&request, DTV_BANDWIDTH_HZ, bandwidth_hz);
+	if (list->overflowed) {
+		printk(KERN_ERR "qvnusbdvb: a tuning has more than %d properties\n", QVN_TUNE_PROPERTIES);
+		return (QVN_DVB_FAILED);
 	}
-	/* DTV_CLEAR leaves no pipe named, which is the demodulator's own choice. */
-	if (plp != NULL)
-		qvn_set(&request, DTV_STREAM_ID, *plp);
-	qvn_set(&request, DTV_TUNE, 0);
-
 	qvn_tuner_stop(tuner);
-	tuner->blocks_known = 0;
+	tuner->blocks_known = false;
 	error = qvn_control(tuner->frontend, FE_SET_PROPERTY, &request);
 	if (error == 0)
 		error = qvn_control(tuner->demux, DMX_SET_PES_FILTER, &filter);
 	return (qvn_result_of(error));
+}
+
+enum qvn_dvb_result
+qvn_tuner_tune_terrestrial(struct qvn_tuner *tuner, enum qvn_delivery delivery, uint32_t frequency_hz,
+    uint32_t bandwidth_hz, const uint8_t *plp)
+{
+	struct qvn_properties list = { 0 };
+
+	qvn_begin(&list, delivery, frequency_hz);
+	qvn_add(&list, DTV_BANDWIDTH_HZ, bandwidth_hz);
+	/* DTV_CLEAR leaves no pipe named, which is the demodulator's own choice. */
+	if (plp != NULL)
+		qvn_add(&list, DTV_STREAM_ID, *plp);
+	qvn_add(&list, DTV_TUNE, 0);
+	return (qvn_tune(tuner, &list));
+}
+
+enum qvn_dvb_result
+qvn_tuner_tune_cable(struct qvn_tuner *tuner, uint32_t frequency_hz, uint32_t symbol_rate)
+{
+	struct qvn_properties list = { 0 };
+
+	qvn_begin(&list, QVN_DELIVERY_DVBC, frequency_hz);
+	/* A cable carrier is told by its symbol rate; the rest is the demodulator's own detection. */
+	qvn_add(&list, DTV_SYMBOL_RATE, symbol_rate);
+	qvn_add(&list, DTV_MODULATION, QAM_AUTO);
+	qvn_add(&list, DTV_INNER_FEC, FEC_AUTO);
+	qvn_add(&list, DTV_INVERSION, INVERSION_AUTO);
+	qvn_add(&list, DTV_TUNE, 0);
+	return (qvn_tune(tuner, &list));
 }
 enum qvn_dvb_result
 qvn_tuner_signal(struct qvn_tuner *tuner, enum qvn_signal *signal)
@@ -215,23 +261,23 @@ qvn_tuner_signal(struct qvn_tuner *tuner, enum qvn_signal *signal)
 }
 
 /* A statistic is told only in decibels: a relative counter has no portable meaning. */
-static int
+static bool
 qvn_decibels(const struct dtv_fe_stats *statistic, int64_t *value)
 {
 	if (statistic->len == 0 || statistic->stat[0].scale != FE_SCALE_DECIBEL)
-		return (0);
+		return (false);
 	*value = statistic->stat[0].svalue;
-	return (1);
+	return (true);
 }
 
 /* A counter is taken only as a count of events. */
-static int
+static bool
 qvn_counter(const struct dtv_fe_stats *statistic, uint64_t *value)
 {
 	if (statistic->len == 0 || statistic->stat[0].scale != FE_SCALE_COUNTER)
-		return (0);
+		return (false);
 	*value = statistic->stat[0].uvalue;
-	return (1);
+	return (true);
 }
 
 /* The share of blocks without an error left since the previous measure; the counters are kept for the next. */
@@ -242,7 +288,7 @@ qvn_quality(struct qvn_tuner *tuner, const struct dtv_property *errors, const st
 	uint64_t error_blocks, all_blocks;
 
 	if (!qvn_counter(&errors->u.st, &error_blocks) || !qvn_counter(&total->u.st, &all_blocks)) {
-		tuner->blocks_known = 0;
+		tuner->blocks_known = false;
 		return;
 	}
 	if (tuner->blocks_known && all_blocks > tuner->blocks_total && error_blocks >= tuner->blocks_error) {
@@ -252,9 +298,9 @@ qvn_quality(struct qvn_tuner *tuner, const struct dtv_property *errors, const st
 		if (bad > blocks)
 			bad = blocks;
 		measures->quality_percent = (uint8_t)(100 - (bad * 100 + blocks / 2) / blocks);
-		measures->has_quality = 1;
+		measures->has_quality = true;
 	}
-	tuner->blocks_known = 1;
+	tuner->blocks_known = true;
 	tuner->blocks_total = all_blocks;
 	tuner->blocks_error = error_blocks;
 }
@@ -280,7 +326,7 @@ qvn_tuner_measures(struct qvn_tuner *tuner, struct qvn_measures *measures)
 	return (qvn_result_of(error));
 }
 enum qvn_dvb_result
-qvn_tuner_read(struct qvn_tuner *tuner, uint8_t *data, size_t capacity, size_t *length, int *overflowed)
+qvn_tuner_read(struct qvn_tuner *tuner, uint8_t *data, size_t capacity, size_t *length, bool *overflowed)
 {
 	ssize_t count = linux_read(tuner->dvr, QVN_FILE_FLAGS, (char *)data, capacity);
 
@@ -290,7 +336,7 @@ qvn_tuner_read(struct qvn_tuner *tuner, uint8_t *data, size_t capacity, size_t *
 		return (QVN_DVB_OK);
 	}
 	if (count == -EOVERFLOW) {
-		*overflowed = 1;
+		*overflowed = true;
 		return (QVN_DVB_OK);
 	}
 	if (count == -EAGAIN || count == -EWOULDBLOCK)

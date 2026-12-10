@@ -6,6 +6,7 @@
 #pragma once
 
 #include "../log.hpp"
+#include "peer_protocol.hpp"
 #include "tuner.hpp"
 
 #include <chrono>
@@ -19,12 +20,6 @@
 #include <vector>
 
 namespace qvn::bridge {
-
-/// The newest version of the protocol this server speaks.
-inline constexpr int protocol_version = 3;
-
-/// The oldest version it still speaks; a client of it is answered as that version was.
-inline constexpr int oldest_protocol = 2;
 
 /// The longest control message accepted, its newline included.
 inline constexpr std::size_t largest_message = 4096;
@@ -90,7 +85,7 @@ private:
     Tuner& _tuner;
     const ServerOptions _options;
     /// The version the control client opened with.
-    int _control_protocol = protocol_version;
+    PeerProtocol _control_protocol{PeerProtocol::newest};
     int _listener;
     int _lock;
     std::vector<std::unique_ptr<Connection>> _opening;

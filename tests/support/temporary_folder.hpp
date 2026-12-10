@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <string>
 #include <unistd.h>
@@ -13,8 +14,10 @@ namespace qvn::testing {
 /// A folder of this process, removed with everything in it when the object goes.
 class TemporaryFolder final {
 public:
-    /// @param stem Where to make it; the process number is appended, so that cases run side by side.
-    explicit TemporaryFolder(const std::filesystem::path& stem) : _path(stem.string() + "-" + std::to_string(::getpid()))
+    /// @param stem Where to make it; the process number and a count are appended, so that cases run side by side and
+    /// one case may hold several.
+    explicit TemporaryFolder(const std::filesystem::path& stem)
+        : _path(stem.string() + "-" + std::to_string(::getpid()) + "-" + std::to_string(_made.fetch_add(1)))
     {
         std::filesystem::create_directory(_path);
     }
@@ -26,6 +29,7 @@ public:
     [[nodiscard]] const std::filesystem::path& path() const noexcept { return _path; }
 
 private:
+    inline static std::atomic<unsigned> _made{0};
     std::filesystem::path _path;
 };
 

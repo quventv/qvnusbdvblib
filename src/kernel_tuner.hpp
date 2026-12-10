@@ -50,6 +50,9 @@ private:
     const Log& _log;
     UsbTransport& _transport;
     qvn_device* _device;
+    /// Starts the tuning of a request on the driver.
+    [[nodiscard]] qvn_dvb_result start(const bridge::TuneRequest& request) const;
+
     qvn_tuner* _tuner;
     std::string _name;
     std::vector<bridge::Delivery> _deliveries;

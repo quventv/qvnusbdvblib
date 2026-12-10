@@ -11,7 +11,7 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 - Report the capabilities of the tuner in the reply to `info`: USB identifiers, driver, frequency and symbol rate limits, pipe selection and automatic error correction.
 - Report the quality of reception in `status`, from the blocks counted since the previous call.
 - List the devices the hosted drivers could claim with `qvnusbdvb devices`, without a device attached.
-- Build the C files of the project as another C standard with `-DQVN_OWN_C_STANDARD=23`.
+- Build the C files of the project as C23, with `-DQVN_OWN_C_STANDARD=` to return to C11; the imported Linux code stays C11.
 
 ### Changed
 - Speak bridge protocol 3, which adds the above and removes nothing; protocol 2 clients are served as before and read none of the new fields.
