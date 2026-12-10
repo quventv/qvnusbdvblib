@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 cmake_minimum_required(VERSION 3.31)
-project(qvnusbdvb VERSION 0.2.1 LANGUAGES C CXX)
+project(qvnusbdvb VERSION 0.2.2 LANGUAGES C CXX)
 
 set(QVN_SANITIZE "" CACHE STRING "Sanitizers for every target: address,undefined or thread")
 
@@ -192,6 +192,7 @@ target_link_libraries(qvnharness PRIVATE qvnkernelside)
 target_include_directories(qvnharness PRIVATE tests/kernel INTERFACE tests/kernel)
 
 add_executable(qvnusbdvb src/main.cpp src/kernel_tuner.cpp)
+target_compile_definitions(qvnusbdvb PRIVATE QVN_VERSION="${PROJECT_VERSION}")
 target_link_libraries(qvnusbdvb PRIVATE qvnkernel qvnhost)
 add_executable(qvnusbdvb_tests tests/probe_tests.cpp)
 target_include_directories(qvnusbdvb_tests PRIVATE tests)
@@ -222,6 +223,9 @@ if(BUILD_TESTING)
         PASS_REGULAR_EXPRESSION "no supported tuner is attached" SKIP_REGULAR_EXPRESSION "a tuner is plugged in" TIMEOUT 60)
     add_test(NAME devices_lists_what_the_drivers_support COMMAND qvnusbdvb devices)
     set_tests_properties(devices_lists_what_the_drivers_support PROPERTIES PASS_REGULAR_EXPRESSION "Devices listed: [0-9]+" TIMEOUT 60)
+    string(REPLACE "." "\\." version_pattern "${PROJECT_VERSION}")
+    add_test(NAME version_is_the_one_of_the_project COMMAND qvnusbdvb --version)
+    set_tests_properties(version_is_the_one_of_the_project PROPERTIES PASS_REGULAR_EXPRESSION "^qvnusbdvb ${version_pattern}\n" TIMEOUT 30)
     add_test(NAME probe_usage COMMAND qvnusbdvb probe --log loud)
     set_tests_properties(probe_usage PROPERTIES WILL_FAIL TRUE TIMEOUT 30)
     add_test(NAME probe_refuses_a_missing_firmware_folder COMMAND qvnusbdvb probe --firmware ${CMAKE_BINARY_DIR}/nowhere)

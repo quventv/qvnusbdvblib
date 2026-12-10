@@ -2,6 +2,11 @@
 
 All notable changes to qvnusbdvb are documented in this file. Versions follow Semantic Versioning. The bridge protocol keeps its own version number.
 
+## [0.2.2] - 2026-12-10
+
+### Added
+- Write the version of the program with `qvnusbdvb --version`, which ends with status 0 and opens no device, so that a package can show which driver it holds. The number is the one of the project and is written in one place.
+
 ## [0.2.1] - 2026-12-10
 
 ### Changed

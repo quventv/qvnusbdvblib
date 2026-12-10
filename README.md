@@ -59,12 +59,14 @@ Off macOS the configuration stops after the portable part and says so. [docs/tes
 qvnusbdvb probe   [--firmware <existing folder>] [--log trace|debug|info|warn|error]
 qvnusbdvb devices [--log <level>]
 qvnusbdvb serve   --socket <path> [--firmware <existing folder>] [--child <parent pid>] [--log <level>]
+qvnusbdvb --version
 ```
 
 | Command | What it does |
 |---|---|
 | `probe` | Lists the attached USB devices a hosted driver claims, then how many devices it saw and claimed. |
 | `devices` | Lists, with nothing attached, every identifier the hosted drivers list and the driver of each. |
+| `--version` | Writes `qvnusbdvb <version>`, the version of the project, and ends with 0; it opens no device. |
 | `serve` | Binds the first claimed device and serves its tuner on the socket until `SIGINT` or `SIGTERM`. It follows a device that loads its firmware and appears again. |
 
 `--log` defaults to `warn`. `--firmware` names the folder the drivers read firmware from and must exist. With `--child`, `serve` also ends once the process with that identifier ends or the device is gone and its client has been told, so that no driver outlives its supervisor holding the device.

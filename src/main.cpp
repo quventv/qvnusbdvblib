@@ -6,6 +6,7 @@
 /// and serves its tuner on a local socket; with `--child` it
 /// ends with the process named and with the device. Once clients can connect it writes one line on standard
 /// output that starts with `serving `.
+/// `qvnusbdvb --version` writes the version of the program, from the project, and ends with 0.
 /// `--firmware` names the folder the drivers read firmware from; nothing is read from anywhere else.
 /// Exit status 0 on success, 2 on a refused command line or a failure of USB or of the socket,
 /// 4 when no claimed device is attached, 5 when the claimed device cannot be used. Programs that start this
@@ -299,6 +300,10 @@ int command_serve(const qvn::Log& log, const Options& options)
 
 int main(int argc, char* argv[])
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+        std::println("qvnusbdvb {}", QVN_VERSION);
+        return 0;
+    }
     const auto options = parse(std::span<char* const>(argv, static_cast<std::size_t>(argc)));
     if (!options) {
         std::string_view lead = "usage:";
@@ -306,6 +311,7 @@ int main(int argc, char* argv[])
             std::println(stderr, "{} qvnusbdvb {}", lead, command.usage);
             lead = "      ";
         }
+        std::println(stderr, "{} qvnusbdvb --version", lead);
         return 2;
     }
     // Blocked before threads start, so the waiting one gets them.
