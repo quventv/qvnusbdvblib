@@ -185,7 +185,7 @@ void resubmission_keeps_order()
 
 void blocking_calls_refused_in_completion()
 {
-    // Declared first, so that it outlives the completion thread that releases it.
+    // Declared first: it must outlive the completion thread.
     std::binary_semaphore done(0);
     Counter device;
     SimulatedTransport transport(quiet, device);
@@ -322,7 +322,7 @@ void destruction_with_transfers_under_way()
 
 void released_inside_its_completion()
 {
-    // Declared first, so that it outlives the completion thread that releases it.
+    // Declared first: it must outlive the completion thread.
     std::binary_semaphore done(0);
     Counter device;
     SimulatedTransport transport(quiet, device);
@@ -339,7 +339,7 @@ void released_inside_its_completion()
 
 void isochronous_packets()
 {
-    // Declared first, so that it outlives the completion thread that releases it.
+    // Declared first: it must outlive the completion thread.
     std::binary_semaphore done(0);
     Counter device;
     SimulatedTransport transport(quiet, device);
@@ -382,7 +382,7 @@ void many_threads()
 /// All that can be shown of the libusb transport without a device.
 void libusb_refuses_an_absent_device()
 {
-    // No bus carries 255 devices, so nothing sits at this place.
+    // No bus has 255 devices, so nothing sits here.
     const auto opened = qvn::LibusbTransport::open(quiet, 255, 255);
     check(!opened && !opened.error().empty(), "a refusal that says why");
 }

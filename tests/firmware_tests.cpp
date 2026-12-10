@@ -58,7 +58,7 @@ void refuses_names_that_leave_the_folder()
 {
     const Folder folder;
     const FirmwareDirectory directory(quiet, folder.firmware());
-    // Some drivers ask for a file of one folder, as ttusb-budget does.
+    // Some drivers ask for a file of one folder.
     check(directory.read("inner/nested.fw").has_value(), "a file of one folder to be read");
     for (const std::string_view name : {"../outside.fw", "inner/../../outside.fw", "inner/../chip.fw", "/etc/hosts",
              "inner/deeper/nested.fw", "inner/", "/inner", "inner//nested.fw", "..", ".", ""}) {

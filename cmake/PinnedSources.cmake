@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Checks upstream sources out at fixed commits under the build folder.
+# Checks upstream sources out at fixed commits.
 
 find_package(Git REQUIRED)
 
-# Runs git in a folder and stops the configuration when it fails.
+# Runs git in a folder; a failure stops configuration.
 function(qvn_git directory)
     execute_process(COMMAND ${GIT_EXECUTABLE} -C ${directory} ${ARGN} RESULT_VARIABLE status)
     if(NOT status EQUAL 0)
@@ -12,7 +12,7 @@ function(qvn_git directory)
 endfunction()
 
 # qvn_pinned_source(<name> <url> <commit> [PATCH <file>] [SPARSE <folder>...])
-# The checkout is kept until the commit, the patch or the sparse folders change.
+# Kept until the commit, patch or sparse folders change.
 function(qvn_pinned_source name url commit)
     cmake_parse_arguments(PARSE_ARGV 3 arg "" "PATCH" "SPARSE")
     set(directory "${CMAKE_BINARY_DIR}/upstream/${name}")

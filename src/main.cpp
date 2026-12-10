@@ -232,14 +232,14 @@ int serve(const qvn::Log& log, const Options& options, const qvn::UsbBus& bus, s
     std::atomic<bool> failed = false;
     const std::jthread serving([&](const std::stop_token& stop) {
         failed = !(*server)->run(stop);
-        // Wakes the waiting thread, which would otherwise keep a process that serves nothing.
+        // Wakes the waiting thread, which would otherwise wait for nothing.
         if (!stop.stop_requested()) {
             ::kill(::getpid(), SIGTERM);
         }
     });
     const std::jthread watching = watch_parent(log, options.parent);
     std::println("serving {} on {}", opened->tuner->name(), options.socket.string());
-    // Whoever started the process waits for this line, which a pipe would otherwise hold back.
+    // The starter waits for this line; flush it.
     std::fflush(stdout);
     int received = 0;
     sigwait(&ending, &received);
@@ -308,7 +308,7 @@ int main(int argc, char* argv[])
         }
         return 2;
     }
-    // Blocked before any thread starts, so that the one that waits for them is the one that gets them.
+    // Blocked before threads start, so the waiting one gets them.
     if (options->command->serves) {
         sigset_t ending;
         sigemptyset(&ending);

@@ -185,7 +185,7 @@ void tunes_locks_and_streams()
     const Continuity first = stream(**tuner, 10'000);
     check(first.packets >= 10'000 && first.broken == 0, "ten thousand packets in order");
 
-    // Packets are left unread, as when a client stops or changes channel between two reads.
+    // Packets stay unread, as when a client stops between reads.
     std::this_thread::sleep_for(100ms);
     (*tuner)->stop();
     std::vector<std::uint8_t> buffer(188 * 348);
@@ -211,7 +211,7 @@ void selects_a_pipe()
         return;
     }
     check((*tuner)->tune(channel).has_value() && locks(**tuner), "a DVB-T lock");
-    // The tuner chip's statistics are read by the driver on a timer, a second after it starts.
+    // The driver reads tuner statistics on a timer, later.
     check(eventually([&] {
               const auto measures = (*tuner)->measures();
               return measures.cnr_mdb == 25'000 && measures.strength_mdbm == SimulatedTuner::strength * 1'000;
@@ -229,7 +229,7 @@ void selects_a_pipe()
     selects(std::nullopt, SimulatedDemodulator::automatic_pipe);
     selects(0, 0);
     selects(255, 255);
-    // A tune that names none must not keep the pipe of the one before.
+    // A tune naming no pipe keeps none from before.
     selects(std::nullopt, SimulatedDemodulator::automatic_pipe);
 }
 
@@ -266,7 +266,7 @@ void no_signal()
     check(eventually([&] { return (*tuner)->signal() == Signal::none; }), "a demodulator that answers without a lock");
     std::this_thread::sleep_for(200ms);
     std::vector<std::uint8_t> buffer(188 * 348);
-    // A single status read may find the demodulator busy, so the answer is awaited.
+    // A status read may find it busy; await the answer.
     std::expected<Signal, TunerError> reception = Signal::locked;
     static_cast<void>(eventually([&] { return (reception = (*tuner)->signal()) == Signal::none; }));
     const auto data = (*tuner)->read(buffer);
@@ -343,7 +343,7 @@ void removed_while_idle_and_released_while_streaming()
         const auto tuner = KernelTuner::open(quiet, *transport);
         check(tuner.has_value(), "a tuner");
         transport->unplug();
-        // Destroying the tuner of a device that left unannounced must end.
+        // Destroying the tuner of a vanished device must end.
     }
     const auto transport = stick.plug();
     const auto tuner = KernelTuner::open(quiet, *transport);

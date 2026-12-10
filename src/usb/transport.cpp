@@ -16,7 +16,7 @@ UsbTransport::UsbTransport(const Log& log) :
 
 UsbTransport::~UsbTransport()
 {
-    // A leaf that forgot shut_down() has already lost its own members.
+    // A leaf that forgot shut_down() has lost its members.
     if (_completions.joinable()) {
         _log.write(LogLevel::error, "a transport was destroyed without being shut down");
         _completions.request_stop();
@@ -161,7 +161,7 @@ qvn_usb_status UsbTransport::control(std::span<const std::uint8_t, 8> setup, std
     request.buffer = data.data();
     request.length = static_cast<std::uint32_t>(data.size());
 
-    // Shared, so that the completion thread may still be inside release() when this call returns.
+    // Shared, so the completion thread may still be in release().
     struct Outcome {
         std::binary_semaphore completed{0};
         qvn_usb_status status = QVN_USB_FAILED;

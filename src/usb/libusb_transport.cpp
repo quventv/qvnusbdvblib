@@ -43,7 +43,7 @@ std::expected<std::vector<int>, int> claim_interfaces(const Log& log, libusb_dev
         }
         const int number = interface_.altsetting[0].bInterfaceNumber;
         if (const int error = libusb_claim_interface(device, number); error != LIBUSB_SUCCESS) {
-            // An audio or remote control interface may stay with the system.
+            // Audio and remote control interfaces may stay with the system.
             refusal = error;
             log.write(LogLevel::info, "interface {} cannot be claimed: {}", number, libusb_strerror(error));
             continue;
@@ -193,7 +193,7 @@ qvn_usb_status LibusbTransport::start(Transfer& transfer)
     const auto timeout = static_cast<unsigned int>(transfer.timeout().count());
     switch (request.type) {
     case QVN_USB_CONTROL:
-        // libusb wants the setup stage and the data in one buffer.
+        // libusb wants the setup and the data in one buffer.
         pending->control.resize(LIBUSB_CONTROL_SETUP_SIZE + request.length);
         std::ranges::copy(request.setup, pending->control.begin());
         if ((request.setup[0] & LIBUSB_ENDPOINT_IN) == 0 && request.length != 0) {
@@ -295,7 +295,7 @@ qvn_usb_status LibusbTransport::describe(qvn_usb_description& description)
     default: description.speed = QVN_USB_SPEED_UNKNOWN; break;
     }
     const auto text = [this](std::uint8_t index, std::span<char> out) {
-        // A device without the string, or one that does not answer, keeps an empty one.
+        // No string, or no answer, leaves it empty.
         if (index != 0 && libusb_get_string_descriptor_ascii(_device, index, reinterpret_cast<unsigned char*>(out.data()),
                                                              static_cast<int>(out.size() - 1)) < 0) {
             log().write(LogLevel::debug, "string descriptor {} cannot be read", index);

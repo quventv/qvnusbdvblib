@@ -140,7 +140,7 @@ private:
         // Bit 2 of register 6 selects the second bus.
         const bool second_bus = (_registers[0x06] & 0x04) != 0;
         const auto chip = second_bus ? _chips.find(address) : _chips.end();
-        // Register 5 holds the outcome of the last message; 0x10 is "not acknowledged".
+        // Register 5 holds the outcome; 0x10 means not acknowledged.
         _registers[0x05] = chip == _chips.end() ? 0x10 : 0x00;
         if (to_host) {
             std::ranges::fill(data, std::uint8_t{0});

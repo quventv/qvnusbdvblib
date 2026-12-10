@@ -116,7 +116,7 @@ public:
             _crc = crc32(data, _crc);
         }
         else if (data.size() == 3 && data[0] == 0x52) {
-            // The pipe selection: its number, then whether the chip is to use it.
+            // Pipe selection: its number, then whether it is used.
             pipe = data[2] != 0 ? int{data[1]} : automatic_pipe;
         }
     }
@@ -124,10 +124,10 @@ public:
     void answer(std::span<std::uint8_t> data) override
     {
         data[0] = _refused ? 0xC0 : 0x80;
-        // 0xA0 asks the DVB-T status and 0x50 the DVB-T2 one; byte two holds the lock.
+        // 0xA0 asks DVB-T status, 0x50 DVB-T2; byte two is lock.
         if ((_command == 0xA0 || _command == 0x50) && data.size() > 2) {
             data[2] = locked ? 0x06 : 0x00;
-            // Byte three is the carrier to noise ratio in quarters of a dB.
+            // Byte three: carrier to noise ratio, quarter decibels.
             if (data.size() > 3) {
                 data[3] = locked ? carrier_to_noise : 0;
             }
@@ -136,7 +136,7 @@ public:
         if (_command == 0x02 && data.size() > si2168_b40.size()) {
             std::ranges::copy(si2168_b40, data.begin() + 1);
         }
-        // The firmware version query answers two ASCII digits among its ten bytes.
+        // The version query answers two ASCII digits of ten bytes.
         if (_command == 0x11 && data.size() == 10) {
             std::ranges::copy(std::array<std::uint8_t, 4>{'4', '0', 2, 2}, data.begin() + 6);
         }
@@ -177,7 +177,7 @@ public:
             std::ranges::copy(std::array<std::uint8_t, 4>{'A', 57, '3', '0'}, data.begin() + 1);
             data[12] = 0x50;
         }
-        // An impossible crystal trim says the chip has not been started yet.
+        // An impossible crystal trim means the chip has not started.
         if (_command == 0x15 && data.size() == 4) {
             data[2] = 0xFF;
             data[3] = 0xFF;
@@ -185,7 +185,7 @@ public:
         if (_command == 0x11 && data.size() == 10) {
             std::ranges::copy(std::array<std::uint8_t, 3>{'3', '0', 5}, data.begin() + 6);
         }
-        // The statistics query: byte three is the strength in dBm, signed.
+        // Statistics query: byte three is signed strength in dBm.
         if (_command == 0x42 && data.size() > 3) {
             data[3] = static_cast<std::uint8_t>(strength);
         }
@@ -210,7 +210,7 @@ public:
     void answer(std::span<std::uint8_t> data) override
     {
         _sound.answer(data);
-        // One answer in four, so that a probe gets past its first questions often enough to ask more.
+        // One answer in four lets a probe ask more.
         if (data.empty() || _random() % 4 != 0) {
             return;
         }

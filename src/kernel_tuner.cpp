@@ -56,7 +56,7 @@ bridge::Capabilities capabilities_of(const qvn_tuner* tuner, const qvn_device* d
     qvn_capabilities reported{};
     qvn_tuner_capabilities(tuner, &reported);
     bridge::Capabilities capabilities;
-    // The device gives zero for an identifier it has not read; here alone that becomes unknown.
+    // Zero means unread; here alone it becomes unknown.
     if (description.vendor != 0) { capabilities.vendor_id = description.vendor; }
     if (description.product != 0) { capabilities.product_id = description.product; }
     if (const char* driver = qvn_device_driver(device)) {
@@ -78,7 +78,7 @@ std::expected<std::unique_ptr<KernelTuner>, std::string> KernelTuner::open(const
         return std::unexpected("the device cannot be described");
     }
     std::string refusal = "no hosted driver accepted the device";
-    // A few identifiers are claimed by two drivers, of which one fits the hardware.
+    // Some identifiers are claimed by two drivers; one fits.
     const int candidates = qvn_usb_candidates(description.vendor, description.product);
     for (int candidate = 0; candidate < candidates; ++candidate) {
         qvn_device* const device = qvn_device_bind(handle_of(transport), &description, candidate);
@@ -119,7 +119,7 @@ KernelTuner::~KernelTuner()
 
 void KernelTuner::release() noexcept
 {
-    // The files are closed before the driver is told to let the device go.
+    // The files close before the driver releases the device.
     qvn_tuner_close(std::exchange(_tuner, nullptr));
     qvn_device_unbind(std::exchange(_device, nullptr));
 }

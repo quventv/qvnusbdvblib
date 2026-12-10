@@ -26,7 +26,7 @@ namespace {
 using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
-// A client that has said nothing for this long does not keep one of the opening places.
+// A silent client loses its opening place.
 constexpr auto opening_limit = std::chrono::seconds(5);
 constexpr std::size_t opening_places = 4;
 constexpr std::size_t control_backlog = 64U * 1024U;
@@ -37,7 +37,7 @@ constexpr std::uint32_t highest_frequency = 1'002'000'000;
 constexpr std::uint32_t lowest_symbol_rate = 100'000;
 constexpr std::uint32_t highest_symbol_rate = 12'000'000;
 constexpr std::array<std::uint32_t, 6> bandwidths{1'712'000, 5'000'000, 6'000'000, 7'000'000, 8'000'000, 10'000'000};
-constexpr std::array<std::string_view, 7> request_fields{"id", "command", "delivery_system", "frequency_hz", "bandwidth_hz", "symbol_rate", "plp"};
+constexpr auto request_fields = std::to_array<std::string_view>({"id", "command", "delivery_system", "frequency_hz", "bandwidth_hz", "symbol_rate", "plp"});
 
 std::string_view name_of(Server::State state) noexcept
 {
@@ -153,7 +153,7 @@ std::expected<TuneRequest, std::string> terrestrial_request(const Json& message,
     }
     TerrestrialTune tune{.delivery = row.delivery, .frequency_hz = frequency, .bandwidth_hz = bandwidth->get<std::uint32_t>(), .plp = std::nullopt};
     if (const auto plp = message.find("plp"); plp != message.end()) {
-        // A system with no pipes names none: a pipe there is a mistake of the caller and not a thing to ignore.
+        // A pipe named for a system without pipes is refused.
         if (!row.pipes || !plp->is_number_unsigned() || plp->get<std::uint64_t>() > 255) {
             return std::unexpected("plp");
         }
@@ -331,7 +331,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::listen(const Log& lo
     std::memcpy(address.sun_path, path.data(), path.size());
     const auto* const generic = reinterpret_cast<const sockaddr*>(&address);
 
-    // The file stays once made: removing it would let two servers lock two files of one name.
+    // The file stays: two servers must lock one file.
     const std::string lock_path = path + ".lock";
     Held lock(::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
     if (lock.get() < 0) {
@@ -349,7 +349,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::listen(const Log& lo
         }
         const int probe = ::socket(AF_UNIX, SOCK_STREAM, 0);
         const bool answered = probe >= 0 && ::connect(probe, generic, sizeof(address)) == 0;
-        // Only a refusal says that nobody listens; any other failure leaves the socket where it is.
+        // Only a refusal means that nobody listens.
         const bool abandoned = !answered && errno == ECONNREFUSED;
         const std::string reason = answered || abandoned ? std::string() : last_error();
         if (probe >= 0) {
@@ -369,7 +369,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::listen(const Log& lo
     if (listener < 0) {
         return std::unexpected("socket: " + last_error());
     }
-    // The file is created for its owner alone, with no moment in which it is open to others.
+    // Created for its owner alone, never open to others.
     const mode_t previous = ::umask(0177);
     const bool bound = ::bind(listener, generic, sizeof(address)) == 0;
     const std::string failure = bound ? std::string() : last_error();
@@ -400,14 +400,14 @@ Server::~Server()
 {
     ::close(_listener);
     ::unlink(_options.socket.c_str());
-    // Released last, so that no other server touches the path while it is still being removed.
+    // Released last, so no server touches the path meanwhile.
     ::close(_lock);
 }
 
 bool Server::run(const std::stop_token& stop)
 {
     bool serving = true;
-    // The client reads that the device is gone before the server ends.
+    // The client reads the removal before the server ends.
     const auto gone = [&] {
         return _options.ends_with_device && _session->state == State::removed && (!_control || _control->backlog() == 0);
     };
@@ -423,7 +423,7 @@ bool Server::run(const std::stop_token& stop)
         }
         watch(_control.get());
         watch(_stream.get());
-        // While tuned, the driver's buffer is drained often; otherwise there is little to do.
+        // A tuned tuner is drained often; an idle one rarely.
         const int wait = _session->tuned() ? 2 : 20;
         if (::poll(watched.data(), static_cast<nfds_t>(watched.size()), wait) < 0 && errno != EINTR) {
             _log.write(LogLevel::error, "poll: {}", last_error());
@@ -436,7 +436,7 @@ bool Server::run(const std::stop_token& stop)
             });
         };
 
-        // Existing connections are read before a new one is accepted, so a client that left frees its place.
+        // Read existing connections first, so departed clients free places.
         if (_control && ready(*_control)) {
             receive(*_control);
         }
@@ -460,7 +460,7 @@ bool Server::run(const std::stop_token& stop)
 
         follow_tuner();
         pass_stream();
-        // A tuned tuner reports its own removal; an idle one is only asked here.
+        // A tuned tuner reports removal; an idle one is asked.
         if (!_session->tuned() && _session->state != State::removed && !_tuner.present()) {
             enter(State::removed);
         }
@@ -497,7 +497,7 @@ void Server::accept()
     const int on = 1;
     ::setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 #endif
-    // The default of a local socket holds a few packets; a multiplex needs more between two wakes.
+    // The socket default holds few packets; a multiplex needs more.
     const int send_buffer = 256 * 1024;
     if (::setsockopt(descriptor, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer)) != 0) {
         _log.write(LogLevel::debug, "the send buffer keeps its size: {}", last_error());
@@ -570,7 +570,7 @@ void Server::handle_opening(Connection& connection, const std::string& line)
         return refuse("role.unknown");
     }
     if (control && _control) {
-        // Whoever is turned away can still say which tuner is in use.
+        // A refused client learns which tuner is in use.
         Json tuner = Json::object();
         identify(tuner, _tuner, peer);
         return refuse("control.busy", std::move(tuner));
@@ -592,7 +592,7 @@ void Server::handle_opening(Connection& connection, const std::string& line)
     }
     (control ? _control : _stream) = std::move(*place);
     _log.write(LogLevel::info, "a {} connection was accepted", control ? "control" : "stream");
-    // Bytes after the opening line are requests on a control connection and not allowed on a stream.
+    // Control reads them as requests; a stream refuses them.
     if (control) {
         while (const auto next = _control->line()) {
             handle_request(*next);
@@ -701,10 +701,10 @@ void Server::follow_tuner()
     }
     else if (!_session->failing_since) {
         _session->failing_since = Clock::now();
-        // The demodulator refuses the read while the tune is still configuring it.
+        // The demodulator refuses reads while it is configured.
         _log.write(LogLevel::debug, "the tuner did not answer its status yet");
     }
-    // One command that times out on a busy machine is not a broken tuner.
+    // One timeout on a busy machine is no fault.
     const bool broken = _session->failing_since && Clock::now() - *_session->failing_since >= _options.fault_grace;
     if (signal) {
         _session->demodulator_answered = true;
@@ -723,7 +723,7 @@ void Server::follow_tuner()
         _session->state = State::removed;
     }
     else if (broken || (late && !_session->demodulator_answered)) {
-        // A demodulator that never started is a fault of the tuner, not an empty channel.
+        // A demodulator that never started is a tuner fault.
         _log.write(LogLevel::warn, "the tuner did not answer its status");
         _session->state = State::failed;
     }
@@ -751,11 +751,11 @@ void Server::pass_stream()
         return;
     }
     std::array<std::uint8_t, 188 * 348> buffer;
-    // Bounded, so that a fast multiplex cannot keep the connections from being served.
+    // Bounded, so a fast multiplex cannot starve the connections.
     for (int round = 0; round < 32; ++round) {
         const auto data = _tuner.read(buffer);
         if (!data) {
-            // A demodulator that is still starting has nothing to read yet; anything else ends the session.
+            // A starting demodulator has nothing yet; others end the session.
             if (data.error() != TunerError::not_ready) {
                 enter(data.error() == TunerError::removed ? State::removed : State::failed);
             }
@@ -769,7 +769,7 @@ void Server::pass_stream()
             return;
         }
         if (_stream && _stream->backlog() + data->length > _options.stream_backlog) {
-            // The tuner goes on; only the client that cannot keep up is let go.
+            // The tuner goes on; the slow client is dropped.
             drop_stream(StreamEnd::slow_consumer);
         }
         if (_stream) {

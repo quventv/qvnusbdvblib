@@ -107,7 +107,7 @@ void claims_solohd()
 /// No driver claims a device it does not list.
 void ignores_strangers()
 {
-    // The all zero pair is the shape of the entry that ends a device table.
+    // The zero pair is the entry ending a device table.
     check(qvn_usb_driver_for(0, 0) == nullptr, "no driver for the pair that ends a table");
     check(qvn_usb_driver_for(0x2040, 0) == nullptr, "no driver for the vendor alone");
     check(qvn_usb_driver_for(0, 0x8268) == nullptr, "no driver for the product alone");
@@ -130,7 +130,7 @@ void silent_demodulator()
     const auto started = std::chrono::steady_clock::now();
     const qvn_attach reached = bus.attach();
     const auto waited = std::chrono::steady_clock::now() - started;
-    // si2168 polls for 140 ms before giving up: a broken shim clock returns at once or never.
+    // si2168 polls 140 ms; a broken shim clock returns instantly.
     check(reached == QVN_ATTACH_NO_DEMODULATOR && demodulator.reads > 1, "the silent chip to be polled and refused");
     check(waited >= std::chrono::milliseconds(130) && waited < std::chrono::seconds(5),
           std::format("the driver's own timeout, got {} ms over {} reads",
@@ -165,7 +165,7 @@ void a_refusal_is_explained()
         check(bus.attach() == QVN_ATTACH_NO_DEMODULATOR, "the refusal");
     };
     const std::string explained = qvn::testing::captured_error(attach);
-    // The reason itself is a debug message, which a Linux build leaves out too.
+    // The reason is a debug message a Linux build omits.
     check(explained.find("warn: driver: WARN:") != std::string::npos && explained.find("probe failed = -19") != std::string::npos,
           std::format("the refusal the drivers report, got '{}'", explained));
     qvn::set_kernel_log_threshold(qvn::LogLevel::error);
@@ -189,7 +189,7 @@ void both_chips()
     ScriptedBus bus;
     bus.place(demodulator_address, demodulator);
     bus.place(tuner_address, tuner);
-    // Attaching again and again shows that a release leaves nothing behind.
+    // Attaching repeatedly shows that a release leaves nothing behind.
     constexpr int rounds = 50;
     for (int round = 0; round < rounds; ++round) {
         check(bus.attach() == QVN_ATTACH_COMPLETE, std::format("both chips to attach in round {}", round));

@@ -73,7 +73,7 @@ namespace {
 
 qvn::Log firmware_log(qvn::LogLevel::warn);
 std::mutex firmware_lock;
-// The kernel interface carries no context, so one folder serves the process.
+// The kernel interface has no context: one folder per process.
 qvn::FirmwareDirectory firmware_directory(firmware_log, std::nullopt);
 
 }  // namespace

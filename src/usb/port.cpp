@@ -38,7 +38,7 @@ qvn_usb_status qvn_usb_submit(qvn_usb_transport* transport, qvn_usb_transfer* tr
 
 void qvn_usb_kill(qvn_usb_transport* transport, qvn_usb_transfer* transfer)
 {
-    // A copy, because the completion that is waited for may destroy the handle.
+    // A copy: the awaited completion may destroy the handle.
     const std::shared_ptr<qvn::Transfer> value = transfer->value;
     qvn::transport_of(transport).kill(value);
 }

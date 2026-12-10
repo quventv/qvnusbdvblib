@@ -103,7 +103,7 @@ void SimulatedTransport::run(const std::stop_token& stop)
     std::unique_lock lock(_device_lock);
     while (!stop.stop_requested()) {
         std::vector<std::pair<Transfer*, Peripheral::Answer>> ended;
-        // An endpoint answers in order: while its oldest transfer waits, the later ones wait too.
+        // An endpoint answers in order; later transfers wait.
         std::set<std::uint8_t> waiting;
         const auto now = std::chrono::steady_clock::now();
         std::erase_if(_pending, [&](const Pending& pending) {
@@ -136,7 +136,7 @@ void SimulatedTransport::run(const std::stop_token& stop)
             finish(*transfer, answer.status, answer.actual_length);
         }
         lock.lock();
-        // A silent device is asked again shortly; a new transfer or a command wakes this at once.
+        // A silent device is asked again; new work wakes it.
         _work.wait_for(lock, stop, std::chrono::milliseconds(1), [] { return false; });
     }
 }

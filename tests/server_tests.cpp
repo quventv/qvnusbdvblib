@@ -613,13 +613,13 @@ void socket_files()
     struct stat state{};
     check(::stat(folder.socket().c_str(), &state) == 0 && (state.st_mode & 0777) == 0600, "a socket for its owner alone");
     {
-        // The probe of a second server is answered by the backlog of the first, which need not be running.
+        // A second server's probe meets the first one's backlog.
         check(!listen(folder.socket()), "a second server on the same path to be refused");
     }
     first->reset();
     check(!std::filesystem::exists(folder.socket()), "the socket to be removed with its server");
 
-    // A socket left by a process that did not clean up.
+    // A socket left by a process that never cleaned.
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
     const std::string path = folder.socket().string();
@@ -629,11 +629,11 @@ void socket_files()
     ::close(stale);
     check(listen(folder.socket()).has_value(), "the stale socket to be replaced");
 
-    // A living server that is not accepting: macOS refuses a connection to a full backlog as to a dead one.
+    // A server not accepting: macOS refuses a full backlog.
     {
         const auto living = listen(folder.socket());
         check(living.has_value(), "a server over the leftover");
-        // Connections that never wait: Linux blocks a connection to a full backlog, macOS refuses it.
+        // Linux blocks on a full backlog; macOS refuses it.
         sockaddr_un target{};
         target.sun_family = AF_UNIX;
         std::memcpy(target.sun_path, path.data(), path.size());
@@ -670,7 +670,7 @@ void a_run_that_cannot_wait()
     }
     rlimit before{};
     check(::getrlimit(RLIMIT_NOFILE, &before) == 0, "the descriptor limit");
-    // The system refuses to wait on more descriptors than the process may hold.
+    // Waiting on more descriptors than allowed is refused.
     const rlimit none{0, before.rlim_max};
     check(::setrlimit(RLIMIT_NOFILE, &none) == 0, "no descriptor allowed");
     const bool ended_on_request = (*server)->run(std::stop_token{});

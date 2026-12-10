@@ -154,7 +154,7 @@ private:
     [[nodiscard]] qvn_usb_status noted(qvn_usb_status status) noexcept;
 
     const Log& _log;
-    // Serialises start() and abort(), so that no cancellation can overtake the start it belongs to.
+    // Serialises start() and abort(): no cancel overtakes its start.
     std::mutex _gate;
     mutable std::mutex _lock;
     std::condition_variable_any _changed;

@@ -159,7 +159,7 @@ void stream(int bulk)
     std::this_thread::sleep_for(20ms);
     check(rig.counts().completions == stopped.completions, "no completion after the stop");
     check(stopped.bytes > 0 && stopped.misaligned == 0, "transport packets");
-    // The URBs still waiting when the stream stopped were killed and are not counted as errors.
+    // URBs killed at the stop are not counted as errors.
     check(stopped.errors == 0, "no error");
 }
 
@@ -186,7 +186,7 @@ void control_read_under_a_lock_while_streaming()
     std::array<std::uint8_t, 4> data{};
     std::atomic<int> failed = 0;
     {
-        // A second reader that holds nothing, so that the two kinds of caller meet.
+        // A second reader holding nothing, so the two callers meet.
         const std::jthread other([&] {
             std::array<std::uint8_t, 4> mine{};
             for (int round = 0; round < 200; ++round) {
@@ -233,13 +233,13 @@ void removed_while_streaming()
     const qvn_stream_counts gone = counts();
     std::this_thread::sleep_for(50ms);
     check(counts().completions == gone.completions, "em28xx not to resubmit to a device that left");
-    // em28xx returns on ESHUTDOWN before counting, so the removal is seen on the next calls.
+    // em28xx returns on ESHUTDOWN, so later calls see removal.
     check(is(qvn_harness_read_register(harness, 0), "ENODEV"), "register reads to say the device left");
     qvn_harness_stop_stream(harness);
     qvn_harness_close(harness);
     transport.reset();
 
-    // The device that comes back is a new transport and a new device.
+    // A returning device is a new transport and device.
     Rig returned;
     check(qvn_harness_start_stream(returned.harness) == 0, "the device that came back to stream");
     check(eventually([&] { return returned.counts().bytes > 0; }), "data from it");
@@ -336,7 +336,7 @@ void hostile_chip_answers()
         refused += reached == QVN_ATTACH_NO_DEMODULATOR || reached == QVN_ATTACH_NO_TUNER;
         damaged += hostile_demodulator.damaged + hostile_tuner.damaged;
     }
-    // Both outcomes must occur, or the damage reaches nothing past the first question.
+    // Both outcomes must occur, or the damage reaches nothing.
     check(complete + refused == seeds, "every run to end in an attach or a refusal");
     check(damaged > seeds && complete > 0 && refused > 0,
           std::format("damage on both paths: {} answers, {} complete, {} refused", damaged, complete, refused));
