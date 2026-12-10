@@ -4,6 +4,9 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ## [Unreleased]
 
+### Changed
+- Build the C++ of the project as C++23 on every compiler, where it was built as C++26 when the compiler offered it.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

@@ -22,7 +22,7 @@ build/qvnusbdvb serve --socket /tmp/qvnusbdvb.sock --firmware <folder>
 ```
 
 The configuration step downloads Linux, webcamd and nlohmann/json 3.12.0 at fixed versions into the
-build folder. The project builds as C++26 where the compiler has it and as C++23 otherwise.
+build folder. The project builds as C++23.
 `-DQVN_DRIVER_DEBUG=ON` compiles in the drivers' debug messages, written at `--log debug`.
 `-DQVN_SANITIZE=address,undefined` or `thread` builds with sanitizers; the thread
 sanitizer leaves the drivers out. CI runs the portable part on Linux under both, and the whole project

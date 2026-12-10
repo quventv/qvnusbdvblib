@@ -6,7 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/quventv/qvnusbdvblib?label=release)](https://github.com/quventv/qvnusbdvblib/releases)
 [![Licence](https://img.shields.io/github/license/quventv/qvnusbdvblib?label=licence)](LICENSE)
 ![C23](https://img.shields.io/badge/C-23-A8B9CC?logo=c&logoColor=black)
-![C++26](https://img.shields.io/badge/C%2B%2B-26%20%7C%2023-00599C?logo=cplusplus&logoColor=white)
+![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)
 ![CMake 3.31+](https://img.shields.io/badge/CMake-3.31%2B-064F8C?logo=cmake&logoColor=white)
 ![libusb 1.0.30+](https://img.shields.io/badge/libusb-1.0.30%2B-555555)
 ![macOS](https://img.shields.io/badge/platform-macOS-000000?logo=apple&logoColor=white)
@@ -33,7 +33,7 @@ The measurements, the board and what macOS needed are in [docs/macos-feasibility
 
 - CMake 3.31 or later, Ninja, pkg-config and Python 3.
 - libusb 1.0.30 or later, found through pkg-config.
-- A compiler for C++23, or C++26 where it has it, and for C11 and C23. The build was measured with Apple clang 21.0.0.
+- A compiler for C++23 and for C11 and C23. The build was measured with Apple clang 21.0.0.
 
 On macOS, `brew install cmake ninja pkgconf libusb` provides them. Configuration downloads Linux 7.3.8, webcamd at a pinned commit and nlohmann/json 3.12.0 into the build folder; nothing else is fetched.
 

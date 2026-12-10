@@ -8,12 +8,8 @@ set(QVN_SANITIZE "" CACHE STRING "Sanitizers for every target: address,undefined
 set(QVN_OWN_C_STANDARD "23" CACHE STRING "C standard of the C files this project wrote; empty keeps C11")
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
-# C++26 where the compiler offers it, C++23 otherwise.
-if("cxx_std_26" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
-    set(CMAKE_CXX_STANDARD 26)
-else()
-    set(CMAKE_CXX_STANDARD 23)
-endif()
+# C++23 on every compiler; a compiler that lacks it stops the configuration.
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
