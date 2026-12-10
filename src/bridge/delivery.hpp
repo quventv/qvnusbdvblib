@@ -72,11 +72,11 @@ public:
     [[nodiscard]] constexpr std::span<const DeliveryRow> rows() const noexcept { return rows_; }
 
 private:
-    static constexpr std::array<DeliveryRow, 3> rows_{{
-        {Delivery::dvbt, "DVBT", 2, TuneShape::terrestrial, false},
-        {Delivery::dvbt2, "DVBT2", 2, TuneShape::terrestrial, true},
-        {Delivery::dvbc, "DVBC", 3, TuneShape::cable, false},
-    }};
+    static constexpr auto rows_ = std::to_array<DeliveryRow>({
+        {.delivery = Delivery::dvbt, .name = "DVBT", .first_protocol = 2, .shape = TuneShape::terrestrial, .pipes = false},
+        {.delivery = Delivery::dvbt2, .name = "DVBT2", .first_protocol = 2, .shape = TuneShape::terrestrial, .pipes = true},
+        {.delivery = Delivery::dvbc, .name = "DVBC", .first_protocol = 3, .shape = TuneShape::cable, .pipes = false},
+    });
     static_assert(rows_.size() == static_cast<std::size_t>(last_delivery) + 1, "a row for each system");
 };
 
