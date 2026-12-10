@@ -8,6 +8,8 @@ Version 2 added `plp`. Version 3 adds DVB-C, the capabilities of the tuner in `i
 the version it speaks in its opening and is answered as that version was, so a client written for version 2
 reads no field it does not know of. Fields and values that are for version 3 alone say so below.
 
+The other direction is not served: the client of qvntuner that speaks version 3 accepts a server of version 3 alone. The macOS package of qvntuner carries `qvnusbdvb` built from one pinned revision, so the two are never apart in a package; a `qvnusbdvb` 0.1.x left beside a newer qvntuner is refused at the opening, with a warning that names the version, and its tuner is not offered.
+
 ## Transport
 
 A Unix domain stream socket. There is no default path: whoever starts the process names it.
