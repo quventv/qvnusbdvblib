@@ -33,7 +33,7 @@ The measurements, the board and what macOS needed are in [docs/macos-feasibility
 
 - CMake 3.31 or later, Ninja, pkg-config and Python 3.
 - libusb 1.0.30 or later, found through pkg-config.
-- A compiler for C++23 and for C11 and C23. The build was measured with Apple clang 21.0.0.
+- A compiler for C++23 and for C23; the imported Linux code builds as C11. The build was measured with Apple clang 21.0.0.
 
 On macOS, `brew install cmake ninja pkgconf libusb` provides them. Configuration downloads Linux 7.3.8, webcamd at a pinned commit and nlohmann/json 3.12.0 into the build folder; nothing else is fetched.
 
@@ -48,7 +48,6 @@ ctest --test-dir build --output-on-failure
 | Option | Default | Effect |
 |---|---|---|
 | `QVN_SANITIZE` | empty | `address,undefined` or `thread` for every target. The thread sanitizer leaves the drivers out, since the kernel shim has its own locking. |
-| `QVN_OWN_C_STANDARD` | `23` | C standard of the C files of this project. Empty builds them as C11; the imported Linux code is always C11. |
 | `QVN_STATIC_LIBUSB` | `OFF` | Links libusb into the program, so that it travels as one file. |
 | `QVN_DRIVER_DEBUG` | `OFF` | Compiles in the debug messages of the drivers, written at `--log debug`. |
 

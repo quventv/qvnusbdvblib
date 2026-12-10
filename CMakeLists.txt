@@ -4,8 +4,7 @@ project(qvnusbdvb VERSION 0.2.0 LANGUAGES C CXX)
 
 set(QVN_SANITIZE "" CACHE STRING "Sanitizers for every target: address,undefined or thread")
 
-# The imported Linux code is C11; the C files this project wrote are built as C23, or as C11 with an empty QVN_OWN_C_STANDARD.
-set(QVN_OWN_C_STANDARD "23" CACHE STRING "C standard of the C files this project wrote; empty keeps C11")
+# The imported Linux and webcamd code is C11, which is theirs; every C file this project wrote is C23, named below.
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 # C++23 on every compiler; a compiler that lacks it stops the configuration.
@@ -185,12 +184,10 @@ set_property(SOURCE src/kernel/regmap_caches.c APPEND PROPERTY INCLUDE_DIRECTORI
 target_link_libraries(qvnkernel PRIVATE qvnkernelside)
 target_include_directories(qvnkernel INTERFACE include)
 add_library(qvnharness OBJECT tests/kernel/harness.c tests/kernel/solohd_chips.c)
-if(QVN_OWN_C_STANDARD)
-    set_source_files_properties(
-        src/kernel/binding.c src/kernel/dvb.c src/kernel/firmware.c src/kernel/host.c src/kernel/regmap_caches.c
-        src/kernel/remote.c src/kernel/usb_core.c tests/kernel/harness.c tests/kernel/solohd_chips.c
-        PROPERTIES COMPILE_OPTIONS "-std=gnu${QVN_OWN_C_STANDARD}")
-endif()
+set_source_files_properties(
+    src/kernel/binding.c src/kernel/dvb.c src/kernel/firmware.c src/kernel/host.c src/kernel/regmap_caches.c
+    src/kernel/remote.c src/kernel/usb_core.c tests/kernel/harness.c tests/kernel/solohd_chips.c
+    PROPERTIES COMPILE_OPTIONS "-std=gnu23")
 target_link_libraries(qvnharness PRIVATE qvnkernelside)
 target_include_directories(qvnharness PRIVATE tests/kernel INTERFACE tests/kernel)
 

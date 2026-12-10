@@ -6,6 +6,7 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ### Changed
 - Build the C++ of the project as C++23 on every compiler, where it was built as C++26 when the compiler offered it.
+- Build the C files of the project as C23 always, and remove the option QVN_OWN_C_STANDARD that returned them to C11; the imported Linux and webcamd code stays C11.
 
 ## [0.2.0] - 2026-12-10
 
