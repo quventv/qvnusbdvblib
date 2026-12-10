@@ -40,6 +40,9 @@ public:
     /// @return How many libusb errors had no status of their own and were told as a failure.
     [[nodiscard]] std::uint64_t unmapped_errors() const noexcept { return _unmapped_errors.load(); }
 
+    /// @return How many device speeds libusb gave that the transport does not know, an error answer included.
+    [[nodiscard]] std::uint64_t unmapped_speeds() const noexcept { return _unmapped_speeds.load(); }
+
 private:
     /// What libusb needs for one transfer under way.
     struct Pending {
@@ -80,6 +83,7 @@ private:
     std::map<Transfer*, std::unique_ptr<Pending>> _pending;
     std::jthread _events;
     mutable std::atomic<std::uint64_t> _unmapped_errors{0};
+    std::atomic<std::uint64_t> _unmapped_speeds{0};
 };
 
 }  // namespace qvn

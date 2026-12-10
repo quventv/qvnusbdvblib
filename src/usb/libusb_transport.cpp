@@ -69,8 +69,9 @@ bool contiguous(std::span<const qvn_usb_iso_packet> packets) noexcept
     return true;
 }
 
+/// @param speed What libusb answers, a speed or a negative error.
 /// @return The speed of the device in the terms of the transport; a speed libusb adds later reads unknown.
-qvn_usb_speed speed_of(libusb_speed speed) noexcept
+qvn_usb_speed speed_of(int speed) noexcept
 {
     switch (speed) {
     case LIBUSB_SPEED_LOW: return QVN_USB_SPEED_LOW;
@@ -314,10 +315,11 @@ qvn_usb_status LibusbTransport::describe(qvn_usb_description& description)
     description.product = descriptor.idProduct;
     description.release = descriptor.bcdDevice;
     description.device_class = descriptor.bDeviceClass;
-    const libusb_speed speed = libusb_get_device_speed(device);
+    const int speed = libusb_get_device_speed(device);
     description.speed = speed_of(speed);
     if (description.speed == QVN_USB_SPEED_UNKNOWN && speed != LIBUSB_SPEED_UNKNOWN) {
-        log().write(LogLevel::debug, "the device speed {} is not one this transport knows", static_cast<int>(speed));
+        ++_unmapped_speeds;
+        log().write(LogLevel::debug, "the device speed {} is not one this transport knows", speed);
     }
     read_text(descriptor.iManufacturer, description.manufacturer);
     read_text(descriptor.iProduct, description.product_name);
