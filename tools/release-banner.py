@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the banner of a release: one SVG for each version, in the language of the header drawing.
+"""Draws the banner and the icons of the release notes, in the language of the header drawing.
 
 The banner is a strip of 1280 by 220 units made like ``docs/assets/header.svg``: the grey field of a television test card
 with its grid, the black and white strips at the edges, and the bars of the project. The version is large in Bricolage
@@ -11,15 +11,18 @@ order, by the environment variable ``QVN_FONT_BRICOLAGE`` or ``QVN_FONT_BAHNSCHR
 name in the folders of the system fonts. A variable font is cut at the weight the banner asks for; a static one is used as
 it is.
 
-The output is deterministic: the same project, version and date give the same bytes.
+The icons are six small SVG files: one rounded square for each section of a note (New, Changed, Removed, Fixed, Verified), in a colour of the bars of the test card with a glyph drawn as one stroke, and a blue diamond that marks a line of particular weight. They hold no font.
+
+The output is deterministic: the same project, version and date give the same bytes, and the icons are always the same.
 
 Usage::
 
     python tools/release-banner.py --project qvntunerlib --version 0.5.4 --date 2026-12-09
     python tools/release-banner.py --project qvntunerlib --tags
+    python tools/release-banner.py --icons
 
 ``--tags`` makes the banner of every tag ``v<version>`` of the repository the script is run in, dated by the commit the tag
-names, into ``docs/assets/releases/v<version>.svg``. Requires ``fontTools`` (``pip install fonttools brotli``).
+names, into `docs/assets/releases/v<version>.svg`. `--icons` writes the six icons into `docs/assets/releases/icons/` and needs no font. A banner requires `fontTools` (`pip install fonttools brotli`).
 """
 
 from __future__ import annotations
@@ -57,6 +60,12 @@ BARS_HEIGHT = 62
 LABEL_SIZE = 30
 LABEL_PADDING = 22
 DIGITS = 1
+ICON_SIZE = 20
+ICON_RADIUS = 4
+ICON_STROKE = 2
+MARKER_SIZE = 12
+MARKER_COLOUR = "#0000c0"
+ICON_DIRECTORY = Path("docs/assets/releases/icons")
 
 
 @dataclass(frozen=True)
@@ -71,6 +80,25 @@ PROJECTS = {
     "qvntunerlib": Project("qvntunerlib", ("#c0c000", "#00c0c0", "#00c000", "#c000c0", "#c00000", "#0000c0")),
     "qvnusbdvblib": Project("qvnusbdvblib", ("#adadad", "#919191", "#757575", "#595959", "#3d3d3d", "#212121")),
 }
+
+@dataclass(frozen=True)
+class Icon:
+    """One icon of a section: its file name, its label, the colour of its plate, the colour of its glyph and the glyph as path data."""
+
+    name: str
+    label: str
+    plate: str
+    ink: str
+    glyph: str
+
+
+ICONS = (
+    Icon("new", "New", "#00c000", "#000", "M10 5V15M5 10H15"),
+    Icon("changed", "Changed", "#c0c000", "#000", "M4 7H16M13 4L16 7L13 10M16 13H4M7 10L4 13L7 16"),
+    Icon("removed", "Removed", "#c00000", "#fff", "M5 10H15"),
+    Icon("fixed", "Fixed", "#00c0c0", "#000", "M5 10.5L8.5 14L15 6"),
+    Icon("verified", "Verified", "#5f5f5f", "#fff", "M5 4V15M5 5H14M5 8H10M5 11H14M5 14H10"),
+)
 
 FONT_DIRECTORIES = (
     Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts",
@@ -205,6 +233,34 @@ def banner(project: Project, version: str, date: str, display: TTFont, label: TT
     )
 
 
+def icon(entry: Icon) -> str:
+    """Makes the SVG of one section icon: a rounded square and a glyph of one stroke weight."""
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{ICON_SIZE}" height="{ICON_SIZE}" viewBox="0 0 {ICON_SIZE} {ICON_SIZE}" role="img" aria-label="{entry.label}">'
+        f'<rect width="{ICON_SIZE}" height="{ICON_SIZE}" rx="{ICON_RADIUS}" fill="{entry.plate}"/>'
+        f'<path d="{entry.glyph}" fill="none" stroke="{entry.ink}" stroke-width="{ICON_STROKE}" stroke-linecap="butt" stroke-linejoin="miter"/></svg>\n'
+    )
+
+
+def marker() -> str:
+    """Makes the SVG of the diamond that marks a line of particular weight."""
+    half = MARKER_SIZE // 2
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{MARKER_SIZE}" height="{MARKER_SIZE}" viewBox="0 0 {MARKER_SIZE} {MARKER_SIZE}" role="img" aria-label="Notable">'
+        f'<path d="M{half} 0L{MARKER_SIZE} {half}L{half} {MARKER_SIZE}L0 {half}Z" fill="{MARKER_COLOUR}"/></svg>\n'
+    )
+
+
+def write_icons(directory: Path) -> None:
+    """Writes the five section icons and the marker into a folder."""
+    directory.mkdir(parents=True, exist_ok=True)
+    files = {f"{entry.name}.svg": icon(entry) for entry in ICONS}
+    files["notable.svg"] = marker()
+    for name, text in files.items():
+        (directory / name).write_text(text, encoding="utf-8", newline="\n")
+        print(directory / name)
+
+
 def tags() -> list[tuple[str, str]]:
     """Lists the version and the date of every tag `v<version>` of the repository, oldest first."""
     listed = subprocess.run(["git", "tag", "--list", "v*", "--sort=creatordate"], capture_output=True, text=True, check=True).stdout.split()
@@ -220,12 +276,20 @@ def tags() -> list[tuple[str, str]]:
 def main(arguments: list[str]) -> int:
     """Reads the command line and writes the banners."""
     parser = argparse.ArgumentParser(description="Draws the banner of a release.")
-    parser.add_argument("--project", required=True, choices=sorted(PROJECTS))
+    parser.add_argument("--project", choices=sorted(PROJECTS))
     parser.add_argument("--version", help="the version, such as 0.5.4")
     parser.add_argument("--date", help="the date of the release, such as 2026-12-09")
     parser.add_argument("--tags", action="store_true", help="make the banner of every tag v<version> of the repository")
+    parser.add_argument("--icons", action="store_true", help="write the icons of the release notes into docs/assets/releases/icons")
     parser.add_argument("--output", type=Path, help="the file to write for one version; the default is docs/assets/releases/v<version>.svg")
     given = parser.parse_args(arguments)
+    if given.icons:
+        if given.tags or given.version or given.project:
+            parser.error("--icons stands alone")
+        write_icons(given.output or ICON_DIRECTORY)
+        return 0
+    if not given.project:
+        parser.error("--project names the banner to draw")
     if given.tags == bool(given.version):
         parser.error("name either --version and --date, or --tags")
     if given.version and not (given.date and re.fullmatch(r"\d+\.\d+\.\d+", given.version) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", given.date)):
