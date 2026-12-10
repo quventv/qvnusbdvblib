@@ -17,6 +17,9 @@
 
 namespace qvn::bridge {
 
+/// The size in bytes of an MPEG transport packet.
+inline constexpr std::size_t transport_packet_size = 188;
+
 /// A terrestrial carrier: a channel width and, for DVB-T2, a pipe.
 struct TerrestrialTune {
     /// DVB-T or DVB-T2.

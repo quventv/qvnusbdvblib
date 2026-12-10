@@ -1,0 +1,2 @@
+# Labels default: that stay, as "<count> <file> <reason>". A count only goes down.
+2 src/usb/libusb_transport.cpp libusb names more codes than the transport maps; the rest are one failure, counted and logged.

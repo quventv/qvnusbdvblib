@@ -1,0 +1,1 @@
+# Handlers that catch everything and do nothing, as "<count> <file>". A count only goes down.

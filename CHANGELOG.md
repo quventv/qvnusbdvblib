@@ -16,6 +16,7 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 ### Changed
 - Speak bridge protocol 3, which adds the above and removes nothing; protocol 2 clients are served as before and read none of the new fields.
 - Run the tests of the macOS distribution build on every core of the builder.
+- Check with tests that no comment passes ten words, no function forty-five lines, no switch hides a case behind a default and no packet size is written as a bare number.
 
 ## [0.1.3] - 2026-12-09
 

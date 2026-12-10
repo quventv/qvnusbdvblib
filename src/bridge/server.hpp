@@ -15,6 +15,7 @@
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <poll.h>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -64,12 +65,19 @@ public:
 
 private:
     class Connection;
+    class Admission;
+    class Request;
 
     /// Why a stream connection was closed, as the control client is told.
     enum class StreamEnd { client_left, unexpected_data, slow_consumer };
 
     Server(const Log& log, Tuner& tuner, ServerOptions options, int listener, int lock);
 
+    [[nodiscard]] std::vector<pollfd> watched() const;
+    [[nodiscard]] bool wait_for(std::vector<pollfd>& watched);
+    void read_ready(const std::vector<pollfd>& watched);
+    void notice_removal();
+    void flush_connections();
     void accept();
     void receive(Connection& connection);
     void handle(Connection& connection, const std::string& line);

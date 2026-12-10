@@ -1,0 +1,1 @@
+1 src/bare_macro.cpp

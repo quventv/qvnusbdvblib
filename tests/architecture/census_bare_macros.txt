@@ -1,0 +1,1 @@
+# SPDLOG macros without a logger, as "<count> <file>". A count only goes down.

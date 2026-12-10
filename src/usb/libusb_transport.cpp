@@ -56,6 +56,32 @@ std::expected<std::vector<int>, int> claim_interfaces(const Log& log, libusb_dev
     return claimed;
 }
 
+/// @return Whether the isochronous packets lie end to end, as libusb lays them.
+bool contiguous(std::span<const qvn_usb_iso_packet> packets) noexcept
+{
+    std::uint32_t expected_offset = 0;
+    for (const qvn_usb_iso_packet& packet : packets) {
+        if (packet.offset != expected_offset) {
+            return false;
+        }
+        expected_offset += packet.length;
+    }
+    return true;
+}
+
+/// @return The speed of the device in the terms of the transport; a speed libusb adds later reads unknown.
+qvn_usb_speed speed_of(libusb_speed speed) noexcept
+{
+    switch (speed) {
+    case LIBUSB_SPEED_LOW: return QVN_USB_SPEED_LOW;
+    case LIBUSB_SPEED_FULL: return QVN_USB_SPEED_FULL;
+    case LIBUSB_SPEED_HIGH: return QVN_USB_SPEED_HIGH;
+    case LIBUSB_SPEED_SUPER:
+    case LIBUSB_SPEED_SUPER_PLUS:
+    case LIBUSB_SPEED_SUPER_PLUS_X2: return QVN_USB_SPEED_SUPER;
+    default: return QVN_USB_SPEED_UNKNOWN;
+    }
+}
 }  // namespace
 
 std::expected<std::unique_ptr<LibusbTransport>, std::string> LibusbTransport::open(
@@ -168,7 +194,9 @@ qvn_usb_status LibusbTransport::status_of_error(int error, const char* call) con
     case LIBUSB_ERROR_BUSY: return QVN_USB_BUSY;
     case LIBUSB_ERROR_TIMEOUT: return QVN_USB_TIMED_OUT;
     case LIBUSB_ERROR_OVERFLOW: return QVN_USB_OVERFLOW;
-    default: return QVN_USB_FAILED;
+    default:
+        ++_unmapped_errors;
+        return QVN_USB_FAILED;
     }
 }
 
@@ -176,44 +204,46 @@ qvn_usb_status LibusbTransport::start(Transfer& transfer)
 {
     const qvn_usb_request& request = transfer.request();
     const std::span packets(request.packets, request.packet_count);
-    std::uint32_t expected_offset = 0;
-    for (const qvn_usb_iso_packet& packet : packets) {
-        // libusb lays isochronous packets end to end.
-        if (packet.offset != expected_offset) {
-            log().write(LogLevel::error, "isochronous packets that are not contiguous cannot be carried");
-            return QVN_USB_REFUSED;
-        }
-        expected_offset += packet.length;
+    if (!contiguous(packets)) {
+        log().write(LogLevel::error, "isochronous packets that are not contiguous cannot be carried");
+        return QVN_USB_REFUSED;
     }
-
     auto pending = std::make_unique<Pending>(Pending{this, &transfer, libusb_alloc_transfer(static_cast<int>(packets.size())), {}});
     if (pending->native == nullptr) {
         return QVN_USB_FAILED;
     }
-    const auto timeout = static_cast<unsigned int>(transfer.timeout().count());
+    fill(*pending, request, packets, static_cast<unsigned int>(transfer.timeout().count()));
+    return submit(transfer, std::move(pending));
+}
+
+void LibusbTransport::fill(Pending& pending, const qvn_usb_request& request, std::span<const qvn_usb_iso_packet> packets, unsigned int timeout)
+{
     switch (request.type) {
     case QVN_USB_CONTROL:
         // libusb wants the setup and the data in one buffer.
-        pending->control.resize(LIBUSB_CONTROL_SETUP_SIZE + request.length);
-        std::ranges::copy(request.setup, pending->control.begin());
+        pending.control.resize(LIBUSB_CONTROL_SETUP_SIZE + request.length);
+        std::ranges::copy(request.setup, pending.control.begin());
         if ((request.setup[0] & LIBUSB_ENDPOINT_IN) == 0 && request.length != 0) {
-            std::memcpy(pending->control.data() + LIBUSB_CONTROL_SETUP_SIZE, request.buffer, request.length);
+            std::memcpy(pending.control.data() + LIBUSB_CONTROL_SETUP_SIZE, request.buffer, request.length);
         }
-        libusb_fill_control_transfer(pending->native, _device, pending->control.data(), completed, pending.get(), timeout);
+        libusb_fill_control_transfer(pending.native, _device, pending.control.data(), completed, &pending, timeout);
         break;
     case QVN_USB_BULK:
-        libusb_fill_bulk_transfer(pending->native, _device, request.endpoint, request.buffer,
-                                  static_cast<int>(request.length), completed, pending.get(), timeout);
+        libusb_fill_bulk_transfer(pending.native, _device, request.endpoint, request.buffer,
+                                  static_cast<int>(request.length), completed, &pending, timeout);
         break;
     case QVN_USB_ISOCHRONOUS:
-        libusb_fill_iso_transfer(pending->native, _device, request.endpoint, request.buffer,
-                                 static_cast<int>(request.length), static_cast<int>(packets.size()), completed, pending.get(), timeout);
+        libusb_fill_iso_transfer(pending.native, _device, request.endpoint, request.buffer,
+                                 static_cast<int>(request.length), static_cast<int>(packets.size()), completed, &pending, timeout);
         for (std::size_t index = 0; index < packets.size(); ++index) {
-            pending->native->iso_packet_desc[index].length = packets[index].length;
+            pending.native->iso_packet_desc[index].length = packets[index].length;
         }
         break;
     }
+}
 
+qvn_usb_status LibusbTransport::submit(Transfer& transfer, std::unique_ptr<Pending> pending)
+{
     const std::lock_guard lock(_pending_lock);
     if (const int error = libusb_submit_transfer(pending->native); error != LIBUSB_SUCCESS) {
         libusb_free_transfer(pending->native);
@@ -222,7 +252,6 @@ qvn_usb_status LibusbTransport::start(Transfer& transfer)
     _pending.emplace(&transfer, std::move(pending));
     return QVN_USB_OK;
 }
-
 void LibusbTransport::abort(Transfer& transfer)
 {
     const std::lock_guard lock(_pending_lock);
@@ -285,27 +314,29 @@ qvn_usb_status LibusbTransport::describe(qvn_usb_description& description)
     description.product = descriptor.idProduct;
     description.release = descriptor.bcdDevice;
     description.device_class = descriptor.bDeviceClass;
-    switch (libusb_get_device_speed(device)) {
-    case LIBUSB_SPEED_LOW: description.speed = QVN_USB_SPEED_LOW; break;
-    case LIBUSB_SPEED_FULL: description.speed = QVN_USB_SPEED_FULL; break;
-    case LIBUSB_SPEED_HIGH: description.speed = QVN_USB_SPEED_HIGH; break;
-    case LIBUSB_SPEED_SUPER:
-    case LIBUSB_SPEED_SUPER_PLUS:
-    case LIBUSB_SPEED_SUPER_PLUS_X2: description.speed = QVN_USB_SPEED_SUPER; break;
-    default: description.speed = QVN_USB_SPEED_UNKNOWN; break;
+    const libusb_speed speed = libusb_get_device_speed(device);
+    description.speed = speed_of(speed);
+    if (description.speed == QVN_USB_SPEED_UNKNOWN && speed != LIBUSB_SPEED_UNKNOWN) {
+        log().write(LogLevel::debug, "the device speed {} is not one this transport knows", static_cast<int>(speed));
     }
-    const auto text = [this](std::uint8_t index, std::span<char> out) {
-        // No string, or no answer, leaves it empty.
-        if (index != 0 && libusb_get_string_descriptor_ascii(_device, index, reinterpret_cast<unsigned char*>(out.data()),
-                                                             static_cast<int>(out.size() - 1)) < 0) {
-            log().write(LogLevel::debug, "string descriptor {} cannot be read", index);
-            out[0] = '\0';
-        }
-    };
-    text(descriptor.iManufacturer, description.manufacturer);
-    text(descriptor.iProduct, description.product_name);
+    read_text(descriptor.iManufacturer, description.manufacturer);
+    read_text(descriptor.iProduct, description.product_name);
+    return describe_alternates(description, *config);
+}
 
-    for (const libusb_interface& interface_ : std::span(config->interface, config->bNumInterfaces)) {
+void LibusbTransport::read_text(std::uint8_t index, std::span<char> out) const
+{
+    // No string, or no answer, leaves it empty.
+    if (index != 0 && libusb_get_string_descriptor_ascii(_device, index, reinterpret_cast<unsigned char*>(out.data()),
+                                                         static_cast<int>(out.size() - 1)) < 0) {
+        log().write(LogLevel::debug, "string descriptor {} cannot be read", index);
+        out[0] = '\0';
+    }
+}
+
+qvn_usb_status LibusbTransport::describe_alternates(qvn_usb_description& description, const libusb_config_descriptor& config) const
+{
+    for (const libusb_interface& interface_ : std::span(config.interface, config.bNumInterfaces)) {
         for (const libusb_interface_descriptor& setting : std::span(interface_.altsetting, static_cast<std::size_t>(interface_.num_altsetting))) {
             if (description.alternate_count == QVN_USB_MAX_ALTERNATES || setting.bNumEndpoints > QVN_USB_MAX_ENDPOINTS
                 || setting.bInterfaceNumber >= QVN_USB_MAX_INTERFACES) {
@@ -327,7 +358,6 @@ qvn_usb_status LibusbTransport::describe(qvn_usb_description& description)
     }
     return QVN_USB_OK;
 }
-
 qvn_usb_status LibusbTransport::select_alternate(std::uint8_t interface_number, std::uint8_t alternate)
 {
     return status_of_error(libusb_set_interface_alt_setting(_device, interface_number, alternate), "libusb_set_interface_alt_setting");

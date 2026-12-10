@@ -117,6 +117,8 @@ public:
     explicit Held(int descriptor) noexcept : _descriptor(descriptor) {}
     Held(const Held&) = delete;
     Held& operator=(const Held&) = delete;
+    Held(Held&& other) noexcept : _descriptor(other.take()) {}
+    Held& operator=(Held&&) = delete;
     ~Held()
     {
         if (_descriptor >= 0) {
@@ -206,6 +208,85 @@ std::expected<TuneRequest, std::string> tune_request(const Json& message, PeerPr
     case TuneShape::cable: return cable_request(message, *row, *frequency);
     }
     std::unreachable();
+}
+/// @return The address of a path, or why the path cannot be one.
+std::expected<sockaddr_un, std::string> address_of(const std::string& path)
+{
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (path.empty() || path.size() >= sizeof(address.sun_path)) {
+        return std::unexpected("the socket path is empty or too long");
+    }
+    std::memcpy(address.sun_path, path.data(), path.size());
+    return address;
+}
+
+/// @return The lock file of a path, held, or why it cannot be had.
+std::expected<Held, std::string> take_lock(const std::string& path)
+{
+    // The file stays: two servers must lock one file.
+    const std::string lock_path = path + ".lock";
+    Held lock(::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (lock.get() < 0) {
+        return std::unexpected("cannot listen on " + path + ": " + last_error());
+    }
+    if (::flock(lock.get(), LOCK_EX | LOCK_NB) != 0) {
+        return std::unexpected(errno == EWOULDBLOCK ? "another server is listening on " + path
+                                                    : "cannot lock " + lock_path + ": " + last_error());
+    }
+    return lock;
+}
+
+/// @return Nothing once the path holds no socket a server uses, or why it does.
+std::expected<void, std::string> clear_leftover(const Log& log, const std::string& path, const sockaddr_un& address)
+{
+    struct stat existing{};
+    if (::lstat(path.c_str(), &existing) != 0) {
+        return {};
+    }
+    if (!S_ISSOCK(existing.st_mode)) {
+        return std::unexpected(path + " exists and is not a socket");
+    }
+    const int probe = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    const bool answered = probe >= 0 && ::connect(probe, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
+    // Only a refusal means that nobody listens.
+    const bool abandoned = !answered && errno == ECONNREFUSED;
+    const std::string reason = answered || abandoned ? std::string() : last_error();
+    if (probe >= 0) {
+        ::close(probe);
+    }
+    if (answered) {
+        return std::unexpected("another server is listening on " + path);
+    }
+    if (!abandoned) {
+        return std::unexpected("cannot tell whether " + path + " is in use: " + reason);
+    }
+    log.write(LogLevel::info, "replacing the socket left at {}", path);
+    ::unlink(path.c_str());
+    return {};
+}
+
+/// @return A listening, non-blocking descriptor on the path, or why there is none.
+std::expected<int, std::string> bind_listener(const std::string& path, const sockaddr_un& address)
+{
+    const int listener = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (listener < 0) {
+        return std::unexpected("socket: " + last_error());
+    }
+    // Created for its owner alone, never open to others.
+    const mode_t previous = ::umask(0177);
+    const bool bound = ::bind(listener, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
+    const std::string failure = bound ? std::string() : last_error();
+    ::umask(previous);
+    if (!bound || ::listen(listener, 8) != 0 || !set_non_blocking(listener)) {
+        const std::string reason = bound ? last_error() : failure;
+        ::close(listener);
+        if (bound) {
+            ::unlink(path.c_str());
+        }
+        return std::unexpected("cannot listen on " + path + ": " + reason);
+    }
+    return listener;
 }
 }  // namespace
 
@@ -323,69 +404,24 @@ private:
 std::expected<std::unique_ptr<Server>, std::string> Server::listen(const Log& log, Tuner& tuner, ServerOptions options)
 {
     const std::string path = options.socket.string();
-    sockaddr_un address{};
-    address.sun_family = AF_UNIX;
-    if (path.empty() || path.size() >= sizeof(address.sun_path)) {
-        return std::unexpected("the socket path is empty or too long");
+    const auto address = address_of(path);
+    if (!address) {
+        return std::unexpected(address.error());
     }
-    std::memcpy(address.sun_path, path.data(), path.size());
-    const auto* const generic = reinterpret_cast<const sockaddr*>(&address);
-
-    // The file stays: two servers must lock one file.
-    const std::string lock_path = path + ".lock";
-    Held lock(::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
-    if (lock.get() < 0) {
-        return std::unexpected("cannot listen on " + path + ": " + last_error());
+    auto lock = take_lock(path);
+    if (!lock) {
+        return std::unexpected(lock.error());
     }
-    if (::flock(lock.get(), LOCK_EX | LOCK_NB) != 0) {
-        return std::unexpected(errno == EWOULDBLOCK ? "another server is listening on " + path
-                                                    : "cannot lock " + lock_path + ": " + last_error());
+    if (const auto cleared = clear_leftover(log, path, *address); !cleared) {
+        return std::unexpected(cleared.error());
     }
-
-    struct stat existing{};
-    if (::lstat(path.c_str(), &existing) == 0) {
-        if (!S_ISSOCK(existing.st_mode)) {
-            return std::unexpected(path + " exists and is not a socket");
-        }
-        const int probe = ::socket(AF_UNIX, SOCK_STREAM, 0);
-        const bool answered = probe >= 0 && ::connect(probe, generic, sizeof(address)) == 0;
-        // Only a refusal means that nobody listens.
-        const bool abandoned = !answered && errno == ECONNREFUSED;
-        const std::string reason = answered || abandoned ? std::string() : last_error();
-        if (probe >= 0) {
-            ::close(probe);
-        }
-        if (answered) {
-            return std::unexpected("another server is listening on " + path);
-        }
-        if (!abandoned) {
-            return std::unexpected("cannot tell whether " + path + " is in use: " + reason);
-        }
-        log.write(LogLevel::info, "replacing the socket left at {}", path);
-        ::unlink(path.c_str());
-    }
-
-    const int listener = ::socket(AF_UNIX, SOCK_STREAM, 0);
-    if (listener < 0) {
-        return std::unexpected("socket: " + last_error());
-    }
-    // Created for its owner alone, never open to others.
-    const mode_t previous = ::umask(0177);
-    const bool bound = ::bind(listener, generic, sizeof(address)) == 0;
-    const std::string failure = bound ? std::string() : last_error();
-    ::umask(previous);
-    if (!bound || ::listen(listener, 8) != 0 || !set_non_blocking(listener)) {
-        const std::string reason = bound ? last_error() : failure;
-        ::close(listener);
-        if (bound) {
-            ::unlink(path.c_str());
-        }
-        return std::unexpected("cannot listen on " + path + ": " + reason);
+    const auto listener = bind_listener(path, *address);
+    if (!listener) {
+        return std::unexpected(listener.error());
     }
     log.write(LogLevel::info, "listening on {}", path);
-    return std::unique_ptr<Server>(new Server(log, tuner, std::move(options), listener, lock.take()));
+    return std::unique_ptr<Server>(new Server(log, tuner, std::move(options), *listener, lock->take()));
 }
-
 Server::Server(const Log& log, Tuner& tuner, ServerOptions options, int listener, int lock) :
     _log(log),
     _tuner(tuner),
@@ -412,80 +448,106 @@ bool Server::run(const std::stop_token& stop)
         return _options.ends_with_device && _session->state == State::removed && (!_control || _control->backlog() == 0);
     };
     while (serving && !stop.stop_requested() && !gone()) {
-        std::vector<pollfd> watched{{_listener, POLLIN, 0}};
-        const auto watch = [&](const Connection* connection) {
-            if (connection != nullptr) {
-                watched.push_back({connection->descriptor(), static_cast<short>(connection->backlog() != 0 ? POLLIN | POLLOUT : POLLIN), 0});
-            }
-        };
-        for (const auto& connection : _opening) {
-            watch(connection.get());
-        }
-        watch(_control.get());
-        watch(_stream.get());
-        // A tuned tuner is drained often; an idle one rarely.
-        const int wait = _session->tuned() ? 2 : 20;
-        if (::poll(watched.data(), static_cast<nfds_t>(watched.size()), wait) < 0 && errno != EINTR) {
-            _log.write(LogLevel::error, "poll: {}", last_error());
+        auto watched = this->watched();
+        if (!wait_for(watched)) {
             serving = false;
             continue;
         }
-        const auto ready = [&](const Connection& connection) {
-            return std::ranges::any_of(watched, [&](const pollfd& entry) {
-                return entry.fd == connection.descriptor() && (entry.revents & (POLLIN | POLLHUP | POLLERR)) != 0;
-            });
-        };
-
-        // Read existing connections first, so departed clients free places.
-        if (_control && ready(*_control)) {
-            receive(*_control);
-        }
-        if (_stream && ready(*_stream)) {
-            if (!_stream->fill()) {
-                drop_stream(StreamEnd::client_left);
-            }
-            else if (_stream->has_input()) {
-                drop_stream(StreamEnd::unexpected_data);
-            }
-        }
-        for (std::size_t index = 0; index < _opening.size(); ++index) {
-            Connection& connection = *_opening[index];
-            if (ready(connection)) {
-                receive(connection);
-            }
-        }
-        if ((watched.front().revents & POLLIN) != 0) {
-            accept();
-        }
-
+        read_ready(watched);
         follow_tuner();
         pass_stream();
-        // A tuned tuner reports removal; an idle one is asked.
-        if (!_session->tuned() && _session->state != State::removed && !_tuner.present()) {
-            enter(State::removed);
-        }
-
-        if (_control && (!_control->flush() || _control->closing())) {
-            drop_control("the client left");
-        }
-        if (_control && _control->backlog() > control_backlog) {
-            drop_control("the control client does not read");
-        }
-        if (_stream && !_stream->flush()) {
-            drop_stream(StreamEnd::client_left);
-        }
-        std::erase_if(_opening, [](const std::unique_ptr<Connection>& connection) {
-            if (!connection) {
-                return true;
-            }
-            const bool gone = !connection->flush() || connection->closing();
-            return gone || Clock::now() - connection->opened() > opening_limit;
-        });
+        notice_removal();
+        flush_connections();
     }
     drop_control("the server is stopping");
     return serving;
 }
 
+std::vector<pollfd> Server::watched() const
+{
+    std::vector<pollfd> watched{{_listener, POLLIN, 0}};
+    const auto watch = [&](const Connection* connection) {
+        if (connection != nullptr) {
+            watched.push_back({connection->descriptor(), static_cast<short>(connection->backlog() != 0 ? POLLIN | POLLOUT : POLLIN), 0});
+        }
+    };
+    for (const auto& connection : _opening) {
+        watch(connection.get());
+    }
+    watch(_control.get());
+    watch(_stream.get());
+    return watched;
+}
+
+bool Server::wait_for(std::vector<pollfd>& watched)
+{
+    // A tuned tuner is drained often; an idle one rarely.
+    const int wait = _session->tuned() ? 2 : 20;
+    if (::poll(watched.data(), static_cast<nfds_t>(watched.size()), wait) < 0 && errno != EINTR) {
+        _log.write(LogLevel::error, "poll: {}", last_error());
+        return false;
+    }
+    return true;
+}
+
+void Server::read_ready(const std::vector<pollfd>& watched)
+{
+    const auto ready = [&](const Connection& connection) {
+        return std::ranges::any_of(watched, [&](const pollfd& entry) {
+            return entry.fd == connection.descriptor() && (entry.revents & (POLLIN | POLLHUP | POLLERR)) != 0;
+        });
+    };
+
+    // Read existing connections first, so departed clients free places.
+    if (_control && ready(*_control)) {
+        receive(*_control);
+    }
+    if (_stream && ready(*_stream)) {
+        if (!_stream->fill()) {
+            drop_stream(StreamEnd::client_left);
+        }
+        else if (_stream->has_input()) {
+            drop_stream(StreamEnd::unexpected_data);
+        }
+    }
+    for (std::size_t index = 0; index < _opening.size(); ++index) {
+        Connection& connection = *_opening[index];
+        if (ready(connection)) {
+            receive(connection);
+        }
+    }
+    if ((watched.front().revents & POLLIN) != 0) {
+        accept();
+    }
+}
+
+void Server::notice_removal()
+{
+    // A tuned tuner reports removal; an idle one is asked.
+    if (!_session->tuned() && _session->state != State::removed && !_tuner.present()) {
+        enter(State::removed);
+    }
+}
+
+void Server::flush_connections()
+{
+    if (_control && (!_control->flush() || _control->closing())) {
+        drop_control("the client left");
+    }
+    if (_control && _control->backlog() > control_backlog) {
+        drop_control("the control client does not read");
+    }
+    if (_stream && !_stream->flush()) {
+        drop_stream(StreamEnd::client_left);
+    }
+    std::erase_if(_opening, [](const std::unique_ptr<Connection>& connection) {
+        if (!connection) {
+            return true;
+        }
+        const bool gone = !connection->flush() || connection->closing();
+        return gone || Clock::now() - connection->opened() > opening_limit;
+    });
+}
 void Server::accept()
 {
     const int descriptor = ::accept(_listener, nullptr, nullptr);
@@ -545,148 +607,226 @@ void Server::handle(Connection& connection, const std::string& line)
     }
 }
 
-void Server::handle_opening(Connection& connection, const std::string& line)
-{
-    const Json message = Json::parse(line, nullptr, false);
-    const auto refuse = [&](const char* error, Json reply = Json::object()) {
-        _log.write(LogLevel::info, "a connection was refused: {}", error);
+/// A client's opening line, read and answered: refused with the reason, or taken in as the control or the stream.
+class Server::Admission final {
+public:
+    Admission(Server& server, Connection& connection) noexcept : _server(server), _connection(connection) {}
+
+    /// @param line The opening line the connection sent.
+    void run(const std::string& line)
+    {
+        const Json message = Json::parse(line, nullptr, false);
+        if (const auto opening = read(message)) {
+            admit(*opening);
+        }
+    }
+
+private:
+    /// What a well-formed opening asks for.
+    struct Opening {
+        PeerProtocol peer;
+        bool control;
+    };
+
+    void refuse(const char* error, Json reply = Json::object())
+    {
+        _server._log.write(LogLevel::info, "a connection was refused: {}", error);
         reply["ok"] = false;
         reply["error"] = error;
         reply["protocol"] = PeerProtocol::newest;
-        connection.send(reply);
-        connection.close_after_flush();
-    };
-    if (!message.is_object()) {
-        return refuse("message.malformed");
-    }
-    const auto offered = message.find("protocol");
-    if (offered == message.end() || !offered->is_number_integer() || !PeerProtocol::speaks(offered->get<std::int64_t>())) {
-        return refuse("protocol.unsupported");
-    }
-    const PeerProtocol peer(offered->get<int>());
-    const Json role = message.value("role", Json());
-    const bool control = role == "control";
-    if (!control && role != "stream") {
-        return refuse("role.unknown");
-    }
-    if (control && _control) {
-        // A refused client learns which tuner is in use.
-        Json tuner = Json::object();
-        identify(tuner, _tuner, peer);
-        return refuse("control.busy", std::move(tuner));
-    }
-    if (!control && !_control) {
-        return refuse("stream.no_control");
-    }
-    if (!control && _stream) {
-        return refuse("stream.busy");
+        _connection.send(reply);
+        _connection.close_after_flush();
     }
 
-    const auto place = std::ranges::find_if(_opening, [&](const auto& other) { return other.get() == &connection; });
-    if (place == _opening.end()) {
-        return;
+    /// @return What the opening asks for, or nothing after the refusal it was answered with.
+    [[nodiscard]] std::optional<Opening> read(const Json& message)
+    {
+        if (!message.is_object()) {
+            refuse("message.malformed");
+            return std::nullopt;
+        }
+        const auto offered = message.find("protocol");
+        if (offered == message.end() || !offered->is_number_integer() || !PeerProtocol::speaks(offered->get<std::int64_t>())) {
+            refuse("protocol.unsupported");
+            return std::nullopt;
+        }
+        const PeerProtocol peer(offered->get<int>());
+        const Json role = message.value("role", Json());
+        const bool control = role == "control";
+        if (!control && role != "stream") {
+            refuse("role.unknown");
+            return std::nullopt;
+        }
+        if (control && _server._control) {
+            // A refused client learns which tuner is in use.
+            Json tuner = Json::object();
+            identify(tuner, _server._tuner, peer);
+            refuse("control.busy", std::move(tuner));
+            return std::nullopt;
+        }
+        if (!control && !_server._control) {
+            refuse("stream.no_control");
+            return std::nullopt;
+        }
+        if (!control && _server._stream) {
+            refuse("stream.busy");
+            return std::nullopt;
+        }
+        return Opening{peer, control};
     }
-    connection.send(Json{{"ok", true}, {"protocol", peer.version()}, {"server", "qvnusbdvb"}});
-    if (control) {
-        _control_protocol = peer;
-    }
-    (control ? _control : _stream) = std::move(*place);
-    _log.write(LogLevel::info, "a {} connection was accepted", control ? "control" : "stream");
-    // Control reads them as requests; a stream refuses them.
-    if (control) {
-        while (const auto next = _control->line()) {
-            handle_request(*next);
+
+    void admit(const Opening& opening)
+    {
+        auto& opened = _server._opening;
+        const auto place = std::ranges::find_if(opened, [&](const auto& other) { return other.get() == &_connection; });
+        if (place == opened.end()) {
+            return;
+        }
+        _connection.send(Json{{"ok", true}, {"protocol", opening.peer.version()}, {"server", "qvnusbdvb"}});
+        if (opening.control) {
+            _server._control_protocol = opening.peer;
+        }
+        (opening.control ? _server._control : _server._stream) = std::move(*place);
+        _server._log.write(LogLevel::info, "a {} connection was accepted", opening.control ? "control" : "stream");
+        // Control reads them as requests; a stream refuses them.
+        if (opening.control) {
+            while (const auto next = _server._control->line()) {
+                _server.handle_request(*next);
+            }
+        }
+        else if (_server._stream->has_input()) {
+            _server.drop_stream(StreamEnd::unexpected_data);
         }
     }
-    else if (_stream->has_input()) {
-        drop_stream(StreamEnd::unexpected_data);
-    }
+
+    Server& _server;
+    Connection& _connection;
+};
+
+void Server::handle_opening(Connection& connection, const std::string& line)
+{
+    Admission(*this, connection).run(line);
 }
+
+/// One request of the control client, answered by the command it names.
+class Server::Request final {
+public:
+    Request(Server& server, const std::string& line) : _server(server), _message(Json::parse(line, nullptr, false)) {}
+
+    void run()
+    {
+        if (!_message.is_object()) {
+            return answer("message.malformed");
+        }
+        if (_message.contains("id") && _message["id"].is_number_unsigned()) {
+            _reply["id"] = _message["id"];
+        }
+        const Json command = _message.value("command", Json());
+        for (const auto& [name, handler] : commands) {
+            if (command.is_string() && command.get_ref<const std::string&>() == name) {
+                return (this->*handler)();
+            }
+        }
+        answer("command.unknown");
+    }
+
+private:
+    using Handler = void (Request::*)();
+
+    void answer(const char* error)
+    {
+        if (error != nullptr) {
+            _server._log.write(LogLevel::debug, "a request was refused: {}", error);
+            _reply["error"] = error;
+        }
+        else {
+            _reply["ok"] = true;
+        }
+        _server._control->send(_reply);
+    }
+
+    void info()
+    {
+        identify(_reply, _server._tuner, _server._control_protocol);
+        if (_server._control_protocol.has_capabilities()) {
+            describe(_reply, _server._tuner);
+        }
+        _reply["state"] = name_of(_server._session->state);
+        answer(nullptr);
+    }
+
+    void status()
+    {
+        Session& session = *_server._session;
+        _reply["state"] = name_of(session.state);
+        _reply["stream_bytes"] = session.streamed;
+        _reply["discarded_bytes"] = session.discarded;
+        _reply["overflows"] = session.overflows;
+        if (session.tuned()) {
+            const Measures measures = _server._tuner.measures();
+            if (measures.strength_mdbm) {
+                _reply["strength_mdbm"] = *measures.strength_mdbm;
+            }
+            if (measures.cnr_mdb) {
+                _reply["cnr_mdb"] = *measures.cnr_mdb;
+            }
+            if (measures.quality_percent && _server._control_protocol.has_quality()) {
+                _reply["quality_percent"] = *measures.quality_percent;
+            }
+        }
+        answer(nullptr);
+    }
+
+    void stop()
+    {
+        Session& session = *_server._session;
+        if (session.tuned()) {
+            _server._tuner.stop();
+        }
+        if (session.state != State::removed) {
+            session.state = State::idle;
+        }
+        answer(nullptr);
+    }
+
+    void tune()
+    {
+        Session& session = *_server._session;
+        if (session.state == State::removed) {
+            return answer("device.removed");
+        }
+        const auto request = tune_request(_message, _server._control_protocol);
+        if (!request || !std::ranges::contains(_server._tuner.deliveries(), request->delivery())) {
+            _reply["field"] = request ? std::string("delivery_system") : request.error();
+            return answer("request.invalid");
+        }
+        const auto tuned = _server._tuner.tune(*request);
+        if (!tuned) {
+            const bool removed = tuned.error() == TunerError::removed;
+            session.state = removed ? State::removed : State::failed;
+            return answer(removed ? "device.removed" : "tune.failed");
+        }
+        session.state = State::tuning;
+        session.demodulator_answered = false;
+        session.failing_since.reset();
+        session.lock_deadline = Clock::now() + _server._options.lock_timeout;
+        session.next_signal = Clock::now();
+        _server._log.write(LogLevel::info, "tuning {} Hz", request->frequency_hz());
+        answer(nullptr);
+    }
+
+    static constexpr std::array<std::pair<std::string_view, Handler>, 4> commands{{
+        {"info", &Request::info}, {"status", &Request::status}, {"stop", &Request::stop}, {"tune", &Request::tune}}};
+
+    Server& _server;
+    const Json _message;
+    Json _reply{{"ok", false}};
+};
 
 void Server::handle_request(const std::string& line)
 {
-    const Json message = Json::parse(line, nullptr, false);
-    Json reply{{"ok", false}};
-    const auto answer = [&](const char* error) {
-        if (error != nullptr) {
-            _log.write(LogLevel::debug, "a request was refused: {}", error);
-            reply["error"] = error;
-        }
-        else {
-            reply["ok"] = true;
-        }
-        _control->send(reply);
-    };
-    if (!message.is_object()) {
-        return answer("message.malformed");
-    }
-    if (message.contains("id") && message["id"].is_number_unsigned()) {
-        reply["id"] = message["id"];
-    }
-    const Json command = message.value("command", Json());
-
-    if (command == "info") {
-        identify(reply, _tuner, _control_protocol);
-        if (_control_protocol.has_capabilities()) {
-            describe(reply, _tuner);
-        }
-        reply["state"] = name_of(_session->state);
-        return answer(nullptr);
-    }
-    if (command == "status") {
-        reply["state"] = name_of(_session->state);
-        reply["stream_bytes"] = _session->streamed;
-        reply["discarded_bytes"] = _session->discarded;
-        reply["overflows"] = _session->overflows;
-        if (_session->tuned()) {
-            const Measures measures = _tuner.measures();
-            if (measures.strength_mdbm) {
-                reply["strength_mdbm"] = *measures.strength_mdbm;
-            }
-            if (measures.cnr_mdb) {
-                reply["cnr_mdb"] = *measures.cnr_mdb;
-            }
-            if (measures.quality_percent && _control_protocol.has_quality()) {
-                reply["quality_percent"] = *measures.quality_percent;
-            }
-        }
-        return answer(nullptr);
-    }
-    if (command == "stop") {
-        if (_session->tuned()) {
-            _tuner.stop();
-        }
-        if (_session->state != State::removed) {
-            _session->state = State::idle;
-        }
-        return answer(nullptr);
-    }
-    if (command != "tune") {
-        return answer("command.unknown");
-    }
-    if (_session->state == State::removed) {
-        return answer("device.removed");
-    }
-    const auto request = tune_request(message, _control_protocol);
-    if (!request || !std::ranges::contains(_tuner.deliveries(), request->delivery())) {
-        reply["field"] = request ? std::string("delivery_system") : request.error();
-        return answer("request.invalid");
-    }
-    const auto tuned = _tuner.tune(*request);
-    if (!tuned) {
-        const bool removed = tuned.error() == TunerError::removed;
-        _session->state = removed ? State::removed : State::failed;
-        return answer(removed ? "device.removed" : "tune.failed");
-    }
-    _session->state = State::tuning;
-    _session->demodulator_answered = false;
-    _session->failing_since.reset();
-    _session->lock_deadline = Clock::now() + _options.lock_timeout;
-    _session->next_signal = Clock::now();
-    _log.write(LogLevel::info, "tuning {} Hz", request->frequency_hz());
-    answer(nullptr);
+    Request(*this, line).run();
 }
-
 void Server::follow_tuner()
 {
     if (!_control || !_session->tuned() || Clock::now() < _session->next_signal) {
@@ -750,7 +890,7 @@ void Server::pass_stream()
     if (!_session->tuned()) {
         return;
     }
-    std::array<std::uint8_t, 188 * 348> buffer;
+    std::array<std::uint8_t, transport_packet_size * 348> buffer;
     // Bounded, so a fast multiplex cannot starve the connections.
     for (int round = 0; round < 32; ++round) {
         const auto data = _tuner.read(buffer);

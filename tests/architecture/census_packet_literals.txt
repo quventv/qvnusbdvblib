@@ -1,0 +1,2 @@
+# The size of a transport packet written as a number outside the domain, as "<count> <file> [reason]". A row with a reason stays.
+1 src/bridge/tuner.hpp the driver names the packet size once, as it has no shared domain.

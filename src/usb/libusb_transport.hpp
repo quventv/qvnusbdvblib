@@ -6,15 +6,19 @@
 
 #include "transport.hpp"
 
+#include <atomic>
 #include <expected>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 struct libusb_context;
 struct libusb_device_handle;
 struct libusb_transfer;
+struct libusb_config_descriptor;
+struct libusb_device_descriptor;
 
 namespace qvn {
 
@@ -32,6 +36,9 @@ public:
     ~LibusbTransport() override;
 
     [[nodiscard]] qvn_usb_status describe(qvn_usb_description& description) override;
+
+    /// @return How many libusb errors had no status of their own and were told as a failure.
+    [[nodiscard]] std::uint64_t unmapped_errors() const noexcept { return _unmapped_errors.load(); }
 
 private:
     /// What libusb needs for one transfer under way.
@@ -51,6 +58,15 @@ private:
     [[nodiscard]] qvn_usb_status select_alternate(std::uint8_t interface_number, std::uint8_t alternate) override;
     [[nodiscard]] qvn_usb_status reset_halt(std::uint8_t endpoint) override;
 
+    /// Fills the transfer by its type, one step of `start`.
+    void fill(Pending& pending, const qvn_usb_request& request, std::span<const qvn_usb_iso_packet> packets, unsigned int timeout);
+    /// Hands the filled transfer to libusb and keeps it until it completes.
+    [[nodiscard]] qvn_usb_status submit(Transfer& transfer, std::unique_ptr<Pending> pending);
+    /// Reads a string descriptor into a buffer; no string, or no answer, leaves it empty.
+    void read_text(std::uint8_t index, std::span<char> out) const;
+    /// Describes every interface setting of a configuration.
+    [[nodiscard]] qvn_usb_status describe_alternates(qvn_usb_description& description, const libusb_config_descriptor& config) const;
+
     static void completed(libusb_transfer* native);
     void complete(Pending& pending);
     [[nodiscard]] qvn_usb_status status_of_error(int error, const char* call) const;
@@ -63,6 +79,7 @@ private:
     std::mutex _pending_lock;
     std::map<Transfer*, std::unique_ptr<Pending>> _pending;
     std::jthread _events;
+    mutable std::atomic<std::uint64_t> _unmapped_errors{0};
 };
 
 }  // namespace qvn
