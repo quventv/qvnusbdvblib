@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <format>
 #include <optional>
 #include <poll.h>
@@ -103,6 +104,12 @@ void describe(Json& message, const Tuner& tuner)
 std::string last_error()
 {
     return std::error_code(errno, std::generic_category()).message();
+}
+
+/// @return The name of the file a path ends in, without the folders of the person who owns them.
+std::string file_name_of(const std::string& path)
+{
+    return std::filesystem::path(path).filename().string();
 }
 
 bool set_non_blocking(int descriptor) noexcept
@@ -228,11 +235,11 @@ std::expected<Held, std::string> take_lock(const std::string& path)
     const std::string lock_path = path + ".lock";
     Held lock(::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
     if (lock.get() < 0) {
-        return std::unexpected("cannot listen on " + path + ": " + last_error());
+        return std::unexpected("cannot listen on " + file_name_of(path) + ": " + last_error());
     }
     if (::flock(lock.get(), LOCK_EX | LOCK_NB) != 0) {
-        return std::unexpected(errno == EWOULDBLOCK ? "another server is listening on " + path
-                                                    : "cannot lock " + lock_path + ": " + last_error());
+        return std::unexpected(errno == EWOULDBLOCK ? "another server is listening on " + file_name_of(path)
+                                                    : "cannot lock " + file_name_of(lock_path) + ": " + last_error());
     }
     return lock;
 }
@@ -245,7 +252,7 @@ std::expected<void, std::string> clear_leftover(const Log& log, const std::strin
         return {};
     }
     if (!S_ISSOCK(existing.st_mode)) {
-        return std::unexpected(path + " exists and is not a socket");
+        return std::unexpected(file_name_of(path) + " exists and is not a socket");
     }
     const int probe = ::socket(AF_UNIX, SOCK_STREAM, 0);
     const bool answered = probe >= 0 && ::connect(probe, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
@@ -256,12 +263,12 @@ std::expected<void, std::string> clear_leftover(const Log& log, const std::strin
         ::close(probe);
     }
     if (answered) {
-        return std::unexpected("another server is listening on " + path);
+        return std::unexpected("another server is listening on " + file_name_of(path));
     }
     if (!abandoned) {
-        return std::unexpected("cannot tell whether " + path + " is in use: " + reason);
+        return std::unexpected("cannot tell whether " + file_name_of(path) + " is in use: " + reason);
     }
-    log.write(LogLevel::info, "replacing the socket left at {}", path);
+    log.write(LogLevel::info, "replacing the socket left at {}", file_name_of(path));
     ::unlink(path.c_str());
     return {};
 }
@@ -284,7 +291,7 @@ std::expected<int, std::string> bind_listener(const std::string& path, const soc
         if (bound) {
             ::unlink(path.c_str());
         }
-        return std::unexpected("cannot listen on " + path + ": " + reason);
+        return std::unexpected("cannot listen on " + file_name_of(path) + ": " + reason);
     }
     return listener;
 }
@@ -419,7 +426,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::listen(const Log& lo
     if (!listener) {
         return std::unexpected(listener.error());
     }
-    log.write(LogLevel::info, "listening on {}", path);
+    log.write(LogLevel::info, "listening on {}", file_name_of(path));
     return std::unique_ptr<Server>(new Server(log, tuner, std::move(options), *listener, lock->take()));
 }
 Server::Server(const Log& log, Tuner& tuner, ServerOptions options, int listener, int lock) :
@@ -564,8 +571,13 @@ void Server::accept()
     if (::setsockopt(descriptor, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer)) != 0) {
         _log.write(LogLevel::debug, "the send buffer keeps its size: {}", last_error());
     }
-    if (_opening.size() >= opening_places || !set_non_blocking(descriptor)) {
+    if (_opening.size() >= opening_places) {
         _log.write(LogLevel::warn, "a connection was refused: too many are waiting to say who they are");
+        ::close(descriptor);
+        return;
+    }
+    if (!set_non_blocking(descriptor)) {
+        _log.write(LogLevel::warn, "a connection was refused: it cannot be made non-blocking: {}", last_error());
         ::close(descriptor);
         return;
     }

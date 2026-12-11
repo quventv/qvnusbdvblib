@@ -33,7 +33,7 @@ The measurements, the board and what macOS needed are in [docs/macos-feasibility
 
 - CMake 3.31 or later, Ninja, pkg-config and Python 3.
 - libusb 1.0.30 or later, found through pkg-config.
-- A compiler for C++23 and for C23; the imported Linux code builds as C11. The build was measured with Apple clang 21.0.0.
+- A compiler for C++23 and for C23; the imported Linux code builds as C11. The build was measured with Apple clang 21.0.0, and the configuration stops with a C compiler that is not Clang.
 
 On macOS, `brew install cmake ninja pkgconf libusb` provides them. Configuration downloads Linux 7.3.8, webcamd at a pinned commit and nlohmann/json 3.12.0 into the build folder; nothing else is fetched.
 

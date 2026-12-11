@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <optional>
 #include <print>
+#include <system_error>
 #include <span>
 #include <string_view>
 #include <charconv>
@@ -92,6 +93,7 @@ std::optional<Options> parse(std::span<char* const> arguments)
         return std::nullopt;
     }
     options.command = &*chosen;
+    std::error_code unreadable;
     for (std::size_t index = 2; index < arguments.size(); index += 2) {
         const std::string_view option = arguments[index];
         if (option == "--log") {
@@ -101,7 +103,7 @@ std::optional<Options> parse(std::span<char* const> arguments)
             }
             options.threshold = *level;
         }
-        else if (option == "--firmware" && std::filesystem::is_directory(arguments[index + 1])) {
+        else if (option == "--firmware" && std::filesystem::is_directory(arguments[index + 1], unreadable)) {
             options.firmware = arguments[index + 1];
         }
         else if (option == "--socket" && chosen->serves) {

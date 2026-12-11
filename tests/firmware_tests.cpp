@@ -10,6 +10,7 @@
 
 #include <qvnusbdvb/firmware.h>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -105,6 +106,28 @@ void the_loader_follows_the_log_level()
     check(captured_error(read_absent).find("no firmware file") != std::string::npos, "the chosen level to reach the loader");
 }
 
+void the_log_names_a_file_and_never_its_folder()
+{
+    const Folder folder;
+    folder.write("firmware/chip.fw", "x");
+    folder.write("firmware/empty.fw", "");
+    qvn_firmware_configure(folder.firmware().c_str());
+    qvn::set_firmware_log_threshold(qvn::LogLevel::debug);
+    const auto read_three = [] {
+        std::uint8_t* data = nullptr;
+        std::size_t size = 0;
+        check(qvn_firmware_read("absent.fw", &data, &size) == QVN_FIRMWARE_ABSENT, "an absent file");
+        check(qvn_firmware_read("empty.fw", &data, &size) == QVN_FIRMWARE_UNUSABLE, "an empty file");
+        check(qvn_firmware_read("chip.fw", &data, &size) == QVN_FIRMWARE_OK, "a usable file");
+        std::free(data);
+    };
+    const std::string written = captured_error(read_three);
+    check(written.find("absent.fw") != std::string::npos && written.find("empty.fw") != std::string::npos && written.find("chip.fw") != std::string::npos,
+        "each file to be named");
+    check(written.find(folder.firmware().string()) == std::string::npos && written.find("qvnusbdvb-loader") == std::string::npos,
+        "the folder of the person to stay out of the log");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[])
@@ -115,5 +138,6 @@ int main(int argc, char* argv[])
         {"refuses_unusable_files", refuses_unusable_files},
         {"absent_files_and_folders", absent_files_and_folders},
         {"the_loader_follows_the_log_level", the_loader_follows_the_log_level},
+        {"the_log_names_a_file_and_never_its_folder", the_log_names_a_file_and_never_its_folder},
     });
 }
