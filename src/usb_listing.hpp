@@ -48,6 +48,9 @@ private:
 /// @return The devices of a list that sit where a device sits, whatever their address.
 [[nodiscard]] std::vector<UsbDevice> at_place(std::span<const UsbDevice> devices, const UsbDevice& place);
 
+/// @return The word that tells a change in a line and in the log.
+[[nodiscard]] std::string_view name_of(UsbChange change) noexcept;
+
 /// @return The answer of `probe --json`: one line with the number of devices seen and the claimed ones.
 [[nodiscard]] std::string listing_line(std::size_t seen, std::span<const ClaimedDevice> claimed);
 

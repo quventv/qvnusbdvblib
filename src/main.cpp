@@ -40,6 +40,7 @@
 #include <optional>
 #include <print>
 #include <system_error>
+#include <utility>
 #include <span>
 #include <string_view>
 #include <charconv>
@@ -331,23 +332,28 @@ public:
     void operator()(qvn::UsbChange change, const qvn::UsbDevice& device)
     {
         const std::pair place{device.bus, device.address};
-        if (change == qvn::UsbChange::arrived) {
+        switch (change) {
+        case qvn::UsbChange::arrived:
             if (qvn_usb_driver_for(device.vendor, device.product) != nullptr) {
                 tell(change, _known.insert_or_assign(place, claimed_by(_bus, device)).first->second);
             }
+            return;
+        case qvn::UsbChange::left:
+            if (const auto kept = _known.find(place); kept != _known.end()) {
+                tell(change, kept->second);
+                _known.erase(kept);
+            }
+            return;
         }
-        else if (const auto kept = _known.find(place); kept != _known.end()) {
-            tell(change, kept->second);
-            _known.erase(kept);
-        }
+        std::unreachable();
     }
 
 private:
     void tell(qvn::UsbChange change, const qvn::ClaimedDevice& claimed) const
     {
         const qvn::UsbDevice& device = claimed.device;
-        _log.write(qvn::LogLevel::debug, "{:04x}:{:04x} {} at bus {} address {}", device.vendor, device.product,
-                   change == qvn::UsbChange::arrived ? "arrived" : "left", device.bus, device.address);
+        _log.write(qvn::LogLevel::debug, "{:04x}:{:04x} {} at bus {} address {}", device.vendor, device.product, qvn::name_of(change),
+                   device.bus, device.address);
         std::println("{}", qvn::change_line(change, claimed));
         std::fflush(stdout);
     }
@@ -371,6 +377,7 @@ int command_watch(const qvn::Log& log, const Options& options)
     sigaddset(&ending, SIGINT);
     sigaddset(&ending, SIGTERM);
     std::atomic<bool> failed = false;
+    log.write(qvn::LogLevel::info, "watching for devices that arrive or leave");
     const std::jthread watching([&](const std::stop_token& stop) {
         Departures departures(log, *bus);
         const auto result = bus->watch(stop, std::ref(departures), [] {

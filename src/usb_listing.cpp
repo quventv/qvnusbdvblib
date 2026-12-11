@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <format>
+#include <utility>
 
 namespace qvn {
 namespace {
@@ -73,6 +74,15 @@ std::vector<UsbDevice> at_place(std::span<const UsbDevice> devices, const UsbDev
     return found;
 }
 
+std::string_view name_of(UsbChange change) noexcept
+{
+    switch (change) {
+    case UsbChange::arrived: return "arrived";
+    case UsbChange::left: return "left";
+    }
+    std::unreachable();
+}
+
 std::string listing_line(std::size_t seen, std::span<const ClaimedDevice> claimed)
 {
     Json devices = Json::array();
@@ -85,7 +95,7 @@ std::string listing_line(std::size_t seen, std::span<const ClaimedDevice> claime
 std::string change_line(UsbChange change, const ClaimedDevice& device)
 {
     Json document = described(device);
-    document["event"] = change == UsbChange::arrived ? "arrived" : "left";
+    document["event"] = name_of(change);
     return line_of(document);
 }
 
