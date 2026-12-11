@@ -28,6 +28,7 @@ names, into `docs/assets/releases/v<version>.svg`. `--icons` writes the six icon
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import re
 import subprocess
@@ -121,7 +122,7 @@ def find_font(variable: str, names: tuple[str, ...]) -> Path:
         return path
     for directory in FONT_DIRECTORIES:
         for name in names:
-            found = next(directory.rglob(name), None) if directory.is_dir() else None
+            found = next(directory.rglob(glob.escape(name)), None) if directory.is_dir() else None
             if found:
                 return found
     raise SystemExit(f"No font found: set {variable} to the file, or install one of {', '.join(names)}.")
