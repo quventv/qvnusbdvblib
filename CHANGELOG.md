@@ -2,6 +2,19 @@
 
 All notable changes to qvnusbdvb are documented in this file. Versions follow Semantic Versioning. The bridge protocol keeps its own version number.
 
+## [0.2.3] - 2026-12-11
+
+### Fixed
+- Refuse a firmware folder under a folder the user cannot search with the usage and status 2, as every other refused argument is, instead of ending with an uncaught error and status 134.
+- Name the socket and each firmware file in the log and in the reasons of a refusal by the name of the file alone, never by the folders that hold it, which can name the account of a person.
+- Say why a firmware file could not be examined, and tell a connection refused because it could not be made non-blocking from one refused because too many were waiting.
+- Stop the configuration with a sentence when the C compiler is not Clang, which the imported kernel code needs, instead of failing on hundreds of errors.
+- Require the status and the message of serve on a machine with no tuner, where its check passed on the message alone, and keep the output of serve from passing for the marker of a skipped check.
+
+### Changed
+- Find the variable Bricolage Grotesque font of the release banner by its file name, whose brackets the search read as a pattern.
+- Count on the tests page the 116 cases of the suites, with the new cases of the firmware, the server and the command line.
+
 ## [0.2.2] - 2026-12-10
 
 ### Added

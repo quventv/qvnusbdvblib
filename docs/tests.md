@@ -1,18 +1,18 @@
 # Tests
 
-`ctest --test-dir build` runs 112 cases on macOS: 67 of the portable part and 45 of the part that hosts the drivers. Each case is a test of its own, named `<suite>.<case>`, with a timeout of 60 seconds, 30 for two cases of the command line and 90 for the architecture checks.
+`ctest --test-dir build` runs 116 cases on macOS: 69 of the portable part and 47 of the part that hosts the drivers. Each case is a test of its own, named `<suite>.<case>`, with a timeout of 60 seconds, 30 for two cases of the command line and 90 for the architecture checks.
 
 | Suite | Program | Cases | What it checks | Needs the drivers |
 |---|---|---|---|---|
 | `transport` | `qvnusbdvb_transport_tests` | 16 | Control and isochronous transfers on the simulated transport, and one case against libusb: completions on their own thread, resubmission, cancellation, stalls, removal and return, destruction with transfers under way. | no |
 | `bring_up` | `qvnusbdvb_bring_up_tests` | 4 | Waiting for a device that loads its firmware and appears again, and refusing a second tuner that was already attached. | no |
-| `firmware` | `qvnusbdvb_firmware_tests` | 5 | Reading from the firmware folder only: names that leave it, unusable files, absent files. | no |
-| `server` | `qvnusbdvb_server_tests` | 29 | The socket server and bridge protocols 2 and 3: openings, refused requests and tunes, states and events, removal, the slow stream client, socket files, capabilities, DVB-C tunes and the quality of reception. | no |
+| `firmware` | `qvnusbdvb_firmware_tests` | 6 | Reading from the firmware folder only: names that leave it, unusable files, absent files, and a log that names a file and never its folder. | no |
+| `server` | `qvnusbdvb_server_tests` | 30 | The socket server and bridge protocols 2 and 3: openings, refused requests and tunes, states and events, removal, the slow stream client, socket files and their names in the log, capabilities, DVB-C tunes and the quality of reception. | no |
 | `architecture` | `Census.cmake`, `SilentHandlers.cmake` | 13 | Six rules over the sources, each also run over samples that must break it, and the list of handlers that catch everything. Each list only shrinks. | no |
 | `probe` | `qvnusbdvb_tests` | 11 | Which devices the hosted drivers claim: the WinTV-soloHD, one device of every family, strangers, an empty bus, a silent or unknown demodulator. | yes |
 | `bridge` | `qvnusbdvb_bridge_tests` | 18 | The glue between the Linux drivers and the transport: registers, faults, bulk and isochronous streams, removal, firmware that is missing, truncated or damaged, hostile answers of a chip. | yes |
 | `device` | `qvnusbdvb_device_tests` | 11 | The tuner of a hosted driver on a simulated device: binding from descriptors, tuning, locking and streaming, pipe selection, removal and the exchange through the socket. | yes |
-| CLI | `qvnusbdvb` | 5 | `serve_without_a_device`, `devices_lists_what_the_drivers_support`, `version_is_the_one_of_the_project`, `probe_usage` and `probe_refuses_a_missing_firmware_folder`. | yes |
+| CLI | `qvnusbdvb` | 7 | `serve_without_a_device` and its contract `serve_without_a_device_contract`, `devices_lists_what_the_drivers_support`, `version_is_the_one_of_the_project`, `probe_usage`, `probe_refuses_a_missing_firmware_folder` and `probe_refuses_a_firmware_path_it_cannot_search`. | yes |
 
 The portable suites need only libusb and the simulated transport, so they build on any system. The drivers build on macOS only, as the Linux kernel carries them elsewhere.
 
@@ -20,8 +20,8 @@ The portable suites need only libusb and the simulated transport, so they build 
 
 | What | Why |
 |---|---|
-| The 45 cases that need the drivers (`probe`, `bridge`, `device` and the five CLI tests), under `QVN_SANITIZE=thread` | The thread sanitizer leaves the drivers out because the kernel shim has its own locking. A thread-sanitizer run on macOS covers the 67 portable cases. |
+| The 47 cases that need the drivers (`probe`, `bridge`, `device` and the seven CLI tests), under `QVN_SANITIZE=thread` | The thread sanitizer leaves the drivers out because the kernel shim has its own locking. A thread-sanitizer run on macOS covers the 69 portable cases. |
 | `serve_without_a_device` | It skips itself when `probe` finds a tuner, since a machine with a tuner would serve until stopped. |
-| The 45 cases that need the drivers, on an Intel Mac | The distribution build for x86_64 is made under Rosetta, and only the 67 portable cases have been run on it for version 0.2.1. |
+| The 47 cases that need the drivers, on an Intel Mac | The distribution build for x86_64 is made under Rosetta, and only the 67 portable cases have been run on it for version 0.2.1. |
 | Any case with a real tuner | No suite opens one. The hardware measurements were taken by hand and are in [macos-feasibility.md](macos-feasibility.md#on-the-hardware). |
-| The macOS job of the CI | It runs only when started by hand, under the address and undefined sanitizers. The hosted job of every push is the Linux one, which runs the 67 portable cases under the thread sanitizer and under the address and undefined sanitizers, five times each until one fails. |
+| The macOS job of the CI | It runs only when started by hand, under the address and undefined sanitizers. The hosted job of every push is the Linux one, which runs the 69 portable cases under the thread sanitizer and under the address and undefined sanitizers, five times each until one fails. |

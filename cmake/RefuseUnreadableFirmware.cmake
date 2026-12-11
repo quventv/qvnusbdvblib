@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # A firmware path under a closed folder is refused.
+# As the superuser the folder is searchable: nothing is proved.
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/closed")
 file(CHMOD "${WORK}/closed" PERMISSIONS OWNER_READ)
