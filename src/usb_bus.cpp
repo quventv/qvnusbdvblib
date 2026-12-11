@@ -115,7 +115,11 @@ std::optional<std::string> UsbBus::serial_of(const UsbDevice& wanted) const
         std::array<unsigned char, 255> text{};
         const int length = libusb_get_string_descriptor_ascii(handle, descriptor.iSerialNumber, text.data(), static_cast<int>(text.size()));
         libusb_close(handle);
-        if (length > 0) {
+        if (length < 0) {
+            _log->write(LogLevel::warn, "{:04x}:{:04x} states a serial number that cannot be read: {}", wanted.vendor, wanted.product,
+                        libusb_strerror(length));
+        }
+        else if (length > 0) {
             serial.emplace(reinterpret_cast<const char*>(text.data()), static_cast<std::size_t>(length));
         }
         break;

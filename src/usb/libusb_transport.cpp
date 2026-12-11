@@ -348,7 +348,11 @@ UsbPlacement LibusbTransport::placement() const
     libusb_device_descriptor descriptor{};
     if (libusb_get_device_descriptor(device, &descriptor) == LIBUSB_SUCCESS && descriptor.iSerialNumber != 0) {
         std::array<unsigned char, 255> text{};
-        if (const int length = libusb_get_string_descriptor_ascii(_device, descriptor.iSerialNumber, text.data(), static_cast<int>(text.size())); length > 0) {
+        const int length = libusb_get_string_descriptor_ascii(_device, descriptor.iSerialNumber, text.data(), static_cast<int>(text.size()));
+        if (length < 0) {
+            log().write(LogLevel::warn, "the device states a serial number that cannot be read: {}", libusb_strerror(length));
+        }
+        else if (length > 0) {
             placed.serial.emplace(reinterpret_cast<const char*>(text.data()), static_cast<std::size_t>(length));
         }
     }
