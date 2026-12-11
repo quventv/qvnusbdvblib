@@ -158,6 +158,22 @@ qvn_harness_control_urb_claiming(struct qvn_harness *harness, uint16_t reg, uint
 	return (status);
 }
 
+int
+qvn_harness_interrupt_interval(struct qvn_harness *harness, int interval)
+{
+	struct urb *urb = usb_alloc_urb(0, GFP_KERNEL);
+	uint8_t data[1];
+	int result;
+
+	if (urb == NULL)
+		return (-ENOMEM);
+	usb_fill_int_urb(urb, interface_to_usbdev(harness->dev.intf), usb_rcvintpipe(interface_to_usbdev(harness->dev.intf), 1),
+	    data, sizeof(data), qvn_harness_control_done, NULL, interval);
+	result = urb->interval;
+	usb_free_urb(urb);
+	return (result);
+}
+
 /* What em28xx_irq_callback hands every completed URB to, under dev->slock. */
 static int
 qvn_harness_copy(struct em28xx *dev, struct urb *urb)

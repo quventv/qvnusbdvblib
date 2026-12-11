@@ -427,9 +427,11 @@ usb_fill_int_urb(struct urb *urb, struct usb_device *dev, unsigned int pipe, voi
     int buffer_length, usb_complete_t complete_fn, void *context, int interval)
 {
 	usb_fill_bulk_urb(urb, dev, pipe, transfer_buffer, buffer_length, complete_fn, context);
-	if (dev->speed == USB_SPEED_HIGH || dev->speed == USB_SPEED_SUPER || dev->speed == USB_SPEED_VARIABLE)
+	if (dev->speed == USB_SPEED_HIGH || dev->speed == USB_SPEED_SUPER || dev->speed == USB_SPEED_VARIABLE) {
+		/* As Linux: the exponent is kept within 1 to 16, so the shift is defined. */
+		interval = interval < 1 ? 1 : (interval > 16 ? 16 : interval);
 		urb->interval = 1 << (interval - 1);
-	else
+	} else
 		urb->interval = interval;
 	urb->start_frame = -1;
 }

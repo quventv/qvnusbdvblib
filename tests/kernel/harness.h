@@ -76,6 +76,9 @@ int qvn_harness_control_urb(struct qvn_harness *harness, uint16_t reg, uint8_t *
 int qvn_harness_control_urb_claiming(struct qvn_harness *harness, uint16_t reg, uint8_t *data, uint16_t length,
     uint16_t claimed, uint32_t *actual);
 
+/** Fills an interrupt URB of the high-speed device with an interval. @return The interval the URB was given. */
+int qvn_harness_interrupt_interval(struct qvn_harness *harness, int interval);
+
 /** Starts streaming with em28xx_alloc_urbs and em28xx_init_usb_xfer. @return Zero or a negative errno. */
 int qvn_harness_start_stream(struct qvn_harness *harness);
 

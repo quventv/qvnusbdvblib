@@ -8,8 +8,9 @@
 
 namespace {
 
-std::mutex kernel_lock;
-qvn::Log kernel_log(qvn::LogLevel::warn);
+// Never destroyed: driver threads may write during exit.
+std::mutex& kernel_lock = *new std::mutex;
+qvn::Log& kernel_log = *new qvn::Log(qvn::LogLevel::warn);
 
 /// @return The level of a message from the word it opens with; a message naming none informs.
 qvn::LogLevel level_of(std::string_view line)

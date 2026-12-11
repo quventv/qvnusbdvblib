@@ -145,6 +145,14 @@ void control_urb_whose_setup_states_another_length()
           "a control URB whose setup states its buffer to be carried");
 }
 
+void interrupt_interval_of_a_high_speed_device()
+{
+    Rig rig;
+    check(qvn_harness_interrupt_interval(rig.harness, 4) == 8, "an exponent of 4 to give 8 microframes");
+    check(qvn_harness_interrupt_interval(rig.harness, 0) == 1, "an exponent below 1 to be taken as 1, as Linux does");
+    check(qvn_harness_interrupt_interval(rig.harness, 20) == 32'768, "an exponent above 16 to be taken as 16, as Linux does");
+}
+
 void control_faults()
 {
     Rig rig;
@@ -371,6 +379,7 @@ int main(int argc, char* argv[])
     return qvn::testing::run_case(argc, argv, {
         {"registers", started(registers)},
         {"control_urb_whose_setup_states_another_length", started(control_urb_whose_setup_states_another_length)},
+        {"interrupt_interval_of_a_high_speed_device", started(interrupt_interval_of_a_high_speed_device)},
         {"control_faults", started(control_faults)},
         {"bulk_stream", started(bulk_stream)},
         {"isochronous_stream", started(isochronous_stream)},

@@ -172,7 +172,7 @@ std::expected<TuneRequest, std::string> terrestrial_request(const Json& message,
 }
 
 /// @return A cable tune from a message, or the name of the field that is wrong.
-std::expected<TuneRequest, std::string> cable_request(const Json& message, const DeliveryRow& row, std::uint32_t frequency)
+std::expected<TuneRequest, std::string> cable_request(const Json& message, std::uint32_t frequency)
 {
     if (message.contains("bandwidth_hz")) {
         return std::unexpected("bandwidth_hz");
@@ -182,7 +182,8 @@ std::expected<TuneRequest, std::string> cable_request(const Json& message, const
         || rate->get<std::uint64_t>() > highest_symbol_rate) {
         return std::unexpected("symbol_rate");
     }
-    if (!row.pipes && message.contains("plp")) {
+    // A cable tune has no pipe to carry one.
+    if (message.contains("plp")) {
         return std::unexpected("plp");
     }
     return TuneRequest(CableTune{.frequency_hz = frequency, .symbol_rate = rate->get<std::uint32_t>()});
@@ -212,7 +213,7 @@ std::expected<TuneRequest, std::string> tune_request(const Json& message, PeerPr
     }
     switch (row->shape) {
     case TuneShape::terrestrial: return terrestrial_request(message, *row, *frequency);
-    case TuneShape::cable: return cable_request(message, *row, *frequency);
+    case TuneShape::cable: return cable_request(message, *frequency);
     }
     std::unreachable();
 }

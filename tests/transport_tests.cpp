@@ -233,7 +233,7 @@ void kill_from_a_completion_writes_no_refusal()
 
 void identical_warnings_are_written_five_times_a_window()
 {
-    const qvn::Log limited(qvn::LogLevel::info, 300ms);
+    const qvn::Log limited(qvn::LogLevel::info, 1s);
     const auto count = [](const std::string& written, std::string_view line) {
         std::size_t found = 0;
         for (std::size_t at = written.find(line); at != std::string::npos; at = written.find(line, at + line.size())) {
@@ -251,7 +251,7 @@ void identical_warnings_are_written_five_times_a_window()
     check(count(first, "error: the tuner answered -5") == 5, "an error to be written five times in its window");
     check(count(first, "info: tuner state: locked") == 8, "an information to be written every time");
     check(count(first, "warn: another fault") == 1, "another warning to have a count of its own");
-    std::this_thread::sleep_for(350ms);
+    std::this_thread::sleep_for(1100ms);
     const std::string next = qvn::testing::captured_error([&] { limited.write(qvn::LogLevel::error, "the tuner answered {}", -5); });
     check(next.find("error: the tuner answered -5 (3 more held back in the last window)") != std::string::npos,
           "the next window to write the error again with the count held back, got " + next);

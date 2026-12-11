@@ -6,6 +6,7 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ### Fixed
 - Refuse a control URB whose setup states another length than its buffer with `-EBADR`, as Linux does, instead of handing the transport a data stage of another size than the buffer it reads or fills.
+- Keep the interval exponent of an interrupt URB on a high-speed device between 1 and 16, as Linux does, so that a descriptor stating 0 or more than 16 no longer gives an undefined interval.
 - Write no refusal when a completion cancels a transfer, which only asks for the cancellation and waits for nothing.
 - Write an error when the supervising process of `--child` cannot be watched, and say so when it has already ended, instead of one information line for both before the run ends.
 - Write one warning or error at most five times a minute; the next time it comes after the minute, it says how many times it was held back.
