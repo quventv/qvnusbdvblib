@@ -878,6 +878,38 @@ void quality_is_not_told_to_version_two()
     const json status = ask(*control, {{"command", "status"}});
     check(!status.contains("quality_percent") && status.value("strength_mdbm", 0) == -42'000, "a version 2 client to read its fields alone, got " + status.dump());
 }
+void carrier_of_the_demodulator()
+{
+    Running running;
+    running.tuner.reception = Signal::none;
+    const auto control = running.open("control");
+    check(!ask(*control, {{"command", "status"}}).contains("carrier"), "no carrier before a tune");
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    const auto carrier = [&] { return ask(*control, {{"command", "status"}}); };
+    check(eventually([&] { return carrier().contains("carrier") && !carrier().value("carrier", true); }), "no carrier where the demodulator sees none");
+    running.tuner.reception = Signal::carrier;
+    check(eventually([&] { return carrier().value("carrier", false); }), "a carrier without a lock to be told");
+    check(carrier().value("state", std::string()) != "locked", "a carrier that is no lock");
+    running.tuner.reception = Signal::locked;
+    check(eventually([&] { return carrier().value("state", std::string()) == "locked"; }), "the lock");
+    check(carrier().value("carrier", false), "a carrier while locked");
+    check(ask(*control, {{"command", "stop"}}).value("ok", false), "the stop");
+    check(!carrier().contains("carrier"), "no carrier once stopped");
+    running.tuner.reception = Signal::none;
+    check(ask(*control, tune_message()).value("ok", false), "a new tune");
+    check(!carrier().contains("carrier") || !carrier().value("carrier", true), "no carrier carried over from the tune before");
+}
+
+void carrier_is_not_told_to_version_two()
+{
+    Running running;
+    running.tuner.reception = Signal::locked;
+    const auto control = running.open("control", {}, 2);
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(eventually([&] { return ask(*control, {{"command", "status"}}).value("state", std::string()) == "locked"; }), "the lock");
+    check(!ask(*control, {{"command", "status"}}).contains("carrier"), "a version 2 client to read its fields alone");
+}
+
 void delivery_table_and_peer_protocol()
 {
     using qvn::bridge::Delivery;
@@ -899,6 +931,7 @@ void delivery_table_and_peer_protocol()
     check(two.knows(table.of(Delivery::dvbt)) && two.knows(table.of(Delivery::dvbt2)) && !two.knows(table.of(Delivery::dvbc)), "version 2 to know terrestrial systems alone");
     check(three.knows(table.of(Delivery::dvbt)) && three.knows(table.of(Delivery::dvbt2)) && three.knows(table.of(Delivery::dvbc)), "version 3 to know them all");
     check(!two.has_capabilities() && three.has_capabilities() && !two.has_quality() && three.has_quality(), "the capabilities and the quality for version 3 alone");
+    check(!two.has_carrier() && three.has_carrier(), "the carrier for version 3 alone");
     check(PeerProtocol::speaks(2) && PeerProtocol::speaks(3), "the versions the server speaks");
     for (const std::int64_t refused : {std::int64_t{1}, std::int64_t{0}, std::int64_t{4}, std::int64_t{-2}, std::numeric_limits<std::int64_t>::min(),
              std::numeric_limits<std::int64_t>::max()}) {
@@ -937,6 +970,8 @@ int main(int argc, char* argv[])
         {"cable_is_for_version_three_and_a_cable_tuner", cable_is_for_version_three_and_a_cable_tuner},
         {"quality_of_reception", quality_of_reception},
         {"quality_is_not_told_to_version_two", quality_is_not_told_to_version_two},
+        {"carrier_of_the_demodulator", carrier_of_the_demodulator},
+        {"carrier_is_not_told_to_version_two", carrier_is_not_told_to_version_two},
         {"delivery_table_and_peer_protocol", delivery_table_and_peer_protocol},
     });
 }

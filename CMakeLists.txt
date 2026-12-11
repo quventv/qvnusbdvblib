@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 cmake_minimum_required(VERSION 3.31)
-project(qvnusbdvb VERSION 0.2.4 LANGUAGES C CXX)
+project(qvnusbdvb VERSION 0.3.0 LANGUAGES C CXX)
 
 set(QVN_SANITIZE "" CACHE STRING "Sanitizers for every target: address,undefined or thread")
 
@@ -44,7 +44,7 @@ FetchContent_MakeAvailable(nlohmann_json)
 add_library(qvnhost STATIC
     src/bridge/server.cpp src/firmware/directory.cpp src/kernel_messages.cpp src/usb/libusb_transport.cpp
     src/usb/port.cpp
-    src/usb/transport.cpp src/usb_bus.cpp)
+    src/usb/transport.cpp src/usb_bus.cpp src/usb_listing.cpp)
 target_include_directories(qvnhost PUBLIC include src)
 target_link_libraries(qvnhost PUBLIC qvnusb Threads::Threads PRIVATE nlohmann_json::nlohmann_json)
 
@@ -61,10 +61,12 @@ target_link_libraries(qvnusbdvb_server_tests PRIVATE qvnsimulation nlohmann_json
 
 add_executable(qvnusbdvb_bring_up_tests tests/bring_up_tests.cpp)
 target_link_libraries(qvnusbdvb_bring_up_tests PRIVATE qvnsimulation)
+add_executable(qvnusbdvb_listing_tests tests/listing_tests.cpp)
+target_link_libraries(qvnusbdvb_listing_tests PRIVATE qvnsimulation nlohmann_json::nlohmann_json)
 
 set(own_warnings -Wall -Wextra -Wpedantic -Werror)
 foreach(target qvnhost qvnsimulation qvnusbdvb_transport_tests qvnusbdvb_firmware_tests qvnusbdvb_server_tests
-        qvnusbdvb_bring_up_tests)
+        qvnusbdvb_bring_up_tests qvnusbdvb_listing_tests)
     target_compile_options(${target} PRIVATE ${own_warnings})
 endforeach()
 
@@ -87,6 +89,11 @@ if(BUILD_TESTING)
     qvn_cases(bring_up qvnusbdvb_bring_up_tests
         a_device_that_starts_is_not_waited_for a_device_that_comes_back_is_started
         a_second_tuner_already_attached_is_not_taken_for_a_comeback a_device_that_comes_back_unusable_ends_the_wait)
+    qvn_cases(listing qvnusbdvb_listing_tests
+        a_selector_names_a_bus_and_an_address a_selector_refuses_what_is_not_a_place a_place_is_the_bus_and_the_ports
+        only_the_chosen_place_is_followed the_listing_is_one_line_of_json a_change_is_one_line_of_json
+        a_serial_that_is_not_text_cannot_spoil_a_line a_device_that_is_not_attached_has_no_serial
+        a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends)
     qvn_cases(firmware qvnusbdvb_firmware_tests
         reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
         the_loader_follows_the_log_level the_log_names_a_file_and_never_its_folder)
@@ -99,7 +106,7 @@ if(BUILD_TESTING)
         stream_close_reasons client_that_leaves silent_connections socket_files a_socket_is_named_without_its_folder a_run_that_cannot_wait
         versions_of_the_protocol capabilities_of_the_tuner capabilities_a_driver_does_not_give cable_carriers
         cable_is_for_version_three_and_a_cable_tuner quality_of_reception quality_is_not_told_to_version_two
-        delivery_table_and_peer_protocol)
+        carrier_of_the_demodulator carrier_is_not_told_to_version_two delivery_table_and_peer_protocol)
     add_subdirectory(tests/architecture)
 endif()
 
@@ -233,6 +240,9 @@ if(BUILD_TESTING)
         COMMAND ${CMAKE_COMMAND} "-DPASS_PATTERN=${serve_pass_pattern}" -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/ServeWithoutDevice.cmake
             -DWORK=${CMAKE_BINARY_DIR}/serve_contract -P ${CMAKE_SOURCE_DIR}/cmake/ServeWithoutDeviceContract.cmake)
     set_tests_properties(serve_without_a_device_contract PROPERTIES TIMEOUT 30)
+    add_test(NAME listing_commands_answer
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -P ${CMAKE_SOURCE_DIR}/cmake/ListingCommands.cmake)
+    set_tests_properties(listing_commands_answer PROPERTIES PASS_REGULAR_EXPRESSION "the listing commands answer" TIMEOUT 120)
     add_test(NAME devices_lists_what_the_drivers_support COMMAND qvnusbdvb devices)
     set_tests_properties(devices_lists_what_the_drivers_support PROPERTIES PASS_REGULAR_EXPRESSION "Devices listed: [0-9]+" TIMEOUT 60)
     string(REPLACE "." "\\." version_pattern "${PROJECT_VERSION}")

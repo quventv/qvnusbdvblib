@@ -304,6 +304,8 @@ struct Server::Session {
     Clock::time_point lock_deadline{};
     Clock::time_point next_signal{};
     bool demodulator_answered = false;
+    /// Whether the demodulator sees a carrier, once it has said so since the last tune.
+    std::optional<bool> carrier;
     std::optional<Clock::time_point> failing_since;
     std::uint64_t streamed = 0;
     std::uint64_t discarded = 0;
@@ -786,6 +788,9 @@ private:
             if (measures.quality_percent && _server._control_protocol.has_quality()) {
                 _reply["quality_percent"] = *measures.quality_percent;
             }
+            if (session.carrier && _server._control_protocol.has_carrier()) {
+                _reply["carrier"] = *session.carrier;
+            }
         }
         answer(nullptr);
     }
@@ -821,6 +826,7 @@ private:
         }
         session.state = State::tuning;
         session.demodulator_answered = false;
+        session.carrier.reset();
         session.failing_since.reset();
         session.lock_deadline = Clock::now() + _server._options.lock_timeout;
         session.next_signal = Clock::now();
@@ -840,15 +846,8 @@ void Server::handle_request(const std::string& line)
 {
     Request(*this, line).run();
 }
-void Server::follow_tuner()
+bool Server::status_keeps_failing(const std::expected<Signal, TunerError>& signal)
 {
-    if (!_control || !_session->tuned() || Clock::now() < _session->next_signal) {
-        return;
-    }
-    _session->next_signal = Clock::now() + signal_interval;
-    const State before = _session->state;
-    const auto signal = _tuner.signal();
-    const bool late = Clock::now() >= _session->lock_deadline;
     if (signal || signal.error() != TunerError::failed) {
         _session->failing_since.reset();
     }
@@ -858,9 +857,22 @@ void Server::follow_tuner()
         _log.write(LogLevel::debug, "the tuner did not answer its status yet");
     }
     // One timeout on a busy machine is no fault.
-    const bool broken = _session->failing_since && Clock::now() - *_session->failing_since >= _options.fault_grace;
+    return _session->failing_since && Clock::now() - *_session->failing_since >= _options.fault_grace;
+}
+
+void Server::follow_tuner()
+{
+    if (!_control || !_session->tuned() || Clock::now() < _session->next_signal) {
+        return;
+    }
+    _session->next_signal = Clock::now() + signal_interval;
+    const State before = _session->state;
+    const auto signal = _tuner.signal();
+    const bool late = Clock::now() >= _session->lock_deadline;
+    const bool broken = status_keeps_failing(signal);
     if (signal) {
         _session->demodulator_answered = true;
+        _session->carrier = *signal != Signal::none;
         if (*signal == Signal::locked) {
             _session->state = State::locked;
         }

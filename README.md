@@ -56,18 +56,20 @@ Off macOS the configuration stops after the portable part and says so. [docs/tes
 ## Commands
 
 ```text
-qvnusbdvb probe   [--firmware <existing folder>] [--log trace|debug|info|warn|error]
+qvnusbdvb probe   [--json] [--firmware <existing folder>] [--log trace|debug|info|warn|error]
 qvnusbdvb devices [--log <level>]
-qvnusbdvb serve   --socket <path> [--firmware <existing folder>] [--child <parent pid>] [--log <level>]
+qvnusbdvb serve   --socket <path> [--device <bus>:<address>] [--firmware <existing folder>] [--child <parent pid>] [--log <level>]
+qvnusbdvb watch   --json [--child <parent pid>] [--log <level>]
 qvnusbdvb --version
 ```
 
 | Command | What it does |
 |---|---|
-| `probe` | Lists the attached USB devices a hosted driver claims, then how many devices it saw and claimed. |
+| `probe` | Lists the attached USB devices a hosted driver claims, then how many devices it saw and claimed. With `--json` it writes one line of JSON that also gives where each device is plugged in. |
 | `devices` | Lists, with nothing attached, every identifier the hosted drivers list and the driver of each. |
 | `--version` | Writes `qvnusbdvb <version>`, the version of the project, and ends with 0; it opens no device. |
-| `serve` | Binds the first claimed device and serves its tuner on the socket until `SIGINT` or `SIGTERM`. It follows a device that loads its firmware and appears again. |
+| `serve` | Binds the first claimed device, or the one `--device` names, and serves its tuner on the socket until `SIGINT` or `SIGTERM`. It follows a device that loads its firmware and appears again, at the same bus and ports when `--device` named it. |
+| `watch` | Writes one line of JSON for each claimed device that is attached, then `{"event":"ready"}`, then one for each claimed device that arrives or leaves, until `SIGINT` or `SIGTERM` or, with `--child`, until that process ends. |
 
 `--log` defaults to `warn`; one warning or error is written at most five times a minute, and the next time it comes it says how many times it was held back. `--firmware` names the folder the drivers read firmware from and must exist. With `--child`, `serve` also ends once the process with that identifier ends or the device is gone and its client has been told, so that no driver outlives its supervisor holding the device; it also ends, writing an error, when that process cannot be watched.
 
@@ -77,14 +79,31 @@ qvnusbdvb --version
 |---|---|
 | 0 | Ended on request, or `probe` claimed at least one device. |
 | 2 | The command line was refused, or USB or the socket failed. |
-| 4 | No device a driver claims is attached. |
+| 4 | No device a driver claims is attached, or none at the bus and address `--device` names. |
 | 5 | A claimed device cannot be used. |
 
 ```sh
 build/qvnusbdvb devices
 build/qvnusbdvb probe
+build/qvnusbdvb probe --json
 build/qvnusbdvb serve --socket /tmp/qvnusbdvb.sock --firmware <folder>
+build/qvnusbdvb serve --socket /tmp/qvnusbdvb.sock --device 2:5
+build/qvnusbdvb watch --json
 ```
+
+### Naming a device and watching for it
+
+`probe --json` writes one line and nothing else on standard output, and ends with the status of the text form, 0 or 4:
+
+```json
+{"seen":9,"devices":[{"vendor":"2040","product":"8268","bus":2,"address":5,"port_path":[1,3],"serial":null,"driver":"em28xx"}]}
+```
+
+`vendor` and `product` are four lowercase hexadecimal digits. `bus` and `address` are what `serve --device <bus>:<address>` takes. `address` changes each time the device is plugged in or loads its firmware; `port_path`, the ports from the root hub to the device, does not, so a program tells a device that came back from another by it. `serial` is the serial number string of the device, or `null` where it has none or where another process holds it open: the program opens each claimed device for an instant to read it. The text of `probe` is not part of the contract; the line of `--json` is.
+
+`serve --device` binds the claimed device at that bus and address and refuses with status 4 when there is none. A device that loads its firmware and appears again is followed only where it sat, at the same bus and ports, and never replaced by another attached device.
+
+`watch --json` writes one line for each claimed device attached, each of `probe --json`'s members of a device with `"event":"arrived"` added, then `{"event":"ready"}` once the list is told, then a line for each claimed device that arrives (`"event":"arrived"`) or leaves (`"event":"left"`). A `left` line repeats what its `arrived` line said, serial included, since a device that has gone cannot be read. A program that starts it reads the lines and the exit status, 0 when it ended as asked and 2 when the system cannot report devices coming and going. `watch` tells a program that a removed tuner is back without running `probe` every few seconds; `serve` does not notice that itself, so the program starts it again.
 
 ## The socket
 

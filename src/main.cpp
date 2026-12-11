@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /// @file
-/// `qvnusbdvb probe` says which attached devices the hosted drivers claim.
+/// `qvnusbdvb probe` says which attached devices the hosted drivers claim; with `--json` it writes one line of JSON that
+/// also gives the bus, the address, the ports and the serial number of each.
 /// `qvnusbdvb devices` lists the devices the hosted drivers could claim, from their tables, with nothing attached.
 /// `qvnusbdvb serve` binds the first claimed device, following one that loads its firmware and appears again,
 /// and serves its tuner on a local socket; with `--child` it
-/// ends with the process named and with the device. Once clients can connect it writes one line on standard
-/// output that starts with `serving `.
+/// ends with the process named and with the device; `--device <bus>:<address>` names the device to bind instead of the first.
+/// Once clients can connect it writes one line on standard output that starts with `serving `.
+/// `qvnusbdvb watch --json` writes one line of JSON for each claimed device attached, then `{"event":"ready"}`, then one
+/// for each claimed device that arrives or leaves, until it is told to end or, with `--child`, until the process named ends.
 /// `qvnusbdvb --version` writes the version of the program, from the project, and ends with 0.
 /// `--firmware` names the folder the drivers read firmware from; nothing is read from anywhere else.
 /// Exit status 0 on success, 2 on a refused command line or a failure of USB or of the socket,
@@ -21,16 +24,19 @@
 #include "parent_watch.hpp"
 #include "usb/libusb_transport.hpp"
 #include "usb_bus.hpp"
+#include "usb_listing.hpp"
 
 #include <qvnusbdvb/kernel.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <map>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <print>
 #include <system_error>
@@ -54,17 +60,27 @@ struct Options {
     std::filesystem::path socket;
     /// The process that supervises this one, or zero for none.
     pid_t parent = 0;
+    /// The device `serve` binds, or nothing for the first one claimed.
+    std::optional<qvn::DeviceSelector> device = std::nullopt;
+    /// Whether the answer is written as JSON.
+    bool json = false;
 };
 
 /// How a command runs once the command line is accepted.
 using Handler = int (*)(const qvn::Log& log, const Options& options);
 
+/// Whether a command writes JSON.
+enum class JsonOutput { never, optional, required };
+
 /// One command of the program: the name it is given by, what runs it and the line that describes it.
 struct Command {
     std::string_view name;
     Handler handler;
-    /// Whether it serves a socket, and so takes `--socket` and `--child`.
+    /// Whether it serves a socket, and so takes `--socket` and `--device`.
     bool serves;
+    /// Whether it runs until told to end, and so takes `--child`.
+    bool supervised;
+    JsonOutput json;
     /// The command and its options, as the usage lists them.
     std::string_view usage;
 };
@@ -72,55 +88,73 @@ struct Command {
 int command_probe(const qvn::Log& log, const Options& options);
 int command_devices(const qvn::Log& log, const Options& options);
 int command_serve(const qvn::Log& log, const Options& options);
+int command_watch(const qvn::Log& log, const Options& options);
 
 /// The commands of the program; the usage and the recognition of a name come from here.
-constexpr std::array<Command, 3> commands{{
-    {"probe", command_probe, false, "probe [--firmware <existing folder>] [--log trace|debug|info|warn|error]"},
-    {"devices", command_devices, false, "devices [--log <level>]"},
-    {"serve", command_serve, true, "serve --socket <path> [--firmware <existing folder>] [--child <parent pid>] [--log <level>]"},
+constexpr std::array<Command, 4> commands{{
+    {"probe", command_probe, false, false, JsonOutput::optional, "probe [--json] [--firmware <existing folder>] [--log trace|debug|info|warn|error]"},
+    {"devices", command_devices, false, false, JsonOutput::never, "devices [--log <level>]"},
+    {"serve", command_serve, true, true, JsonOutput::never,
+     "serve --socket <path> [--device <bus>:<address>] [--firmware <existing folder>] [--child <parent pid>] [--log <level>]"},
+    {"watch", command_watch, false, true, JsonOutput::required, "watch --json [--child <parent pid>] [--log <level>]"},
 }};
+
+/// Takes an option that has a value.
+/// @param options What the command line asks for so far; its command is set.
+/// @param option The name of the option.
+/// @param value What follows it.
+/// @return Whether the command has the option and accepts the value.
+bool take_value(Options& options, std::string_view option, const char* value)
+{
+    const Command& command = *options.command;
+    std::error_code unreadable;
+    if (option == "--log") {
+        const auto level = qvn::Log::parse(value);
+        options.threshold = level.value_or(options.threshold);
+        return level.has_value();
+    }
+    if (option == "--firmware") {
+        options.firmware = value;
+        return std::filesystem::is_directory(value, unreadable);
+    }
+    if (option == "--socket" && command.serves) {
+        options.socket = value;
+        return true;
+    }
+    if (option == "--device" && command.serves) {
+        options.device = qvn::DeviceSelector::parse(value);
+        return options.device.has_value();
+    }
+    if (option == "--child" && command.supervised) {
+        const std::string_view text = value;
+        const auto read = std::from_chars(text.data(), text.data() + text.size(), options.parent);
+        return read.ec == std::errc{} && read.ptr == text.data() + text.size() && options.parent > 0;
+    }
+    return false;
+}
 
 /// @return The options of an accepted command line, or nothing.
 std::optional<Options> parse(std::span<char* const> arguments)
 {
-    if (arguments.size() < 2 || arguments.size() % 2 != 0) {
+    if (arguments.size() < 2) {
         return std::nullopt;
     }
     Options options;
-    const std::string_view name = arguments[1];
-    const auto chosen = std::ranges::find(commands, name, &Command::name);
+    const auto chosen = std::ranges::find(commands, std::string_view(arguments[1]), &Command::name);
     if (chosen == commands.end()) {
         return std::nullopt;
     }
     options.command = &*chosen;
-    std::error_code unreadable;
-    for (std::size_t index = 2; index < arguments.size(); index += 2) {
+    for (std::size_t index = 2; index < arguments.size(); ++index) {
         const std::string_view option = arguments[index];
-        if (option == "--log") {
-            const auto level = qvn::Log::parse(arguments[index + 1]);
-            if (!level) {
-                return std::nullopt;
-            }
-            options.threshold = *level;
+        if (option == "--json" && chosen->json != JsonOutput::never) {
+            options.json = true;
         }
-        else if (option == "--firmware" && std::filesystem::is_directory(arguments[index + 1], unreadable)) {
-            options.firmware = arguments[index + 1];
-        }
-        else if (option == "--socket" && chosen->serves) {
-            options.socket = arguments[index + 1];
-        }
-        else if (option == "--child" && chosen->serves) {
-            const std::string_view value = arguments[index + 1];
-            const auto read = std::from_chars(value.data(), value.data() + value.size(), options.parent);
-            if (read.ec != std::errc{} || read.ptr != value.data() + value.size() || options.parent <= 0) {
-                return std::nullopt;
-            }
-        }
-        else {
+        else if (index + 1 >= arguments.size() || !take_value(options, option, arguments[++index])) {
             return std::nullopt;
         }
     }
-    if (chosen->serves && options.socket.empty()) {
+    if ((chosen->serves && options.socket.empty()) || (chosen->json == JsonOutput::required && !options.json)) {
         return std::nullopt;
     }
     return options;
@@ -183,7 +217,9 @@ int serve(const qvn::Log& log, const Options& options, const qvn::UsbBus& bus, s
                 log.write(qvn::LogLevel::warn, "the USB devices cannot be listed: {}", devices.error());
                 return std::vector<qvn::UsbDevice>{};
             }
-            return claimed_devices(log, *devices);
+            auto listed = claimed_devices(log, *devices);
+            // A chosen device is followed where it sat.
+            return options.device ? qvn::at_place(listed, claimed.front()) : listed;
         },
         [] { std::this_thread::sleep_for(std::chrono::milliseconds(250)); });
     if (!opened) {
@@ -242,9 +278,23 @@ int command_devices(const qvn::Log&, const Options&)
     return list_supported();
 }
 
-int command_probe(const qvn::Log& log, const Options&)
+/// @return A claimed device with what is told of it beyond its identifiers.
+qvn::ClaimedDevice claimed_by(const qvn::UsbBus& bus, const qvn::UsbDevice& device)
 {
-    return with_attached_devices(log, [](const qvn::UsbBus&, std::span<const qvn::UsbDevice> devices, const std::vector<qvn::UsbDevice>& claimed) {
+    return {.device = device, .driver = qvn_usb_driver_for(device.vendor, device.product), .serial = bus.serial_of(device)};
+}
+
+int command_probe(const qvn::Log& log, const Options& options)
+{
+    return with_attached_devices(log, [&](const qvn::UsbBus& bus, std::span<const qvn::UsbDevice> devices, const std::vector<qvn::UsbDevice>& claimed) {
+        if (options.json) {
+            std::vector<qvn::ClaimedDevice> listed;
+            for (const qvn::UsbDevice& device : claimed) {
+                listed.push_back(claimed_by(bus, device));
+            }
+            std::println("{}", qvn::listing_line(devices.size(), listed));
+            return claimed.empty() ? 4 : 0;
+        }
         for (const qvn::UsbDevice& device : claimed) {
             std::println("{:04x}:{:04x} is claimed by {}", device.vendor, device.product,
                          qvn_usb_driver_for(device.vendor, device.product));
@@ -261,8 +311,86 @@ int command_serve(const qvn::Log& log, const Options& options)
             log.write(qvn::LogLevel::error, "no supported tuner is attached");
             return 4;
         }
-        return serve(log, options, bus, claimed);
+        if (!options.device) {
+            return serve(log, options, bus, claimed);
+        }
+        const auto chosen = std::ranges::find_if(claimed, [&](const qvn::UsbDevice& device) { return options.device->matches(device); });
+        if (chosen == claimed.end()) {
+            log.write(qvn::LogLevel::error, "no supported tuner is attached at that bus and address");
+            return 4;
+        }
+        return serve(log, options, bus, std::span<const qvn::UsbDevice>(&*chosen, 1));
     });
+}
+
+/// Writes one JSON line for each claimed device that arrives or leaves.
+class Departures final {
+public:
+    Departures(const qvn::Log& log, const qvn::UsbBus& bus) noexcept : _log(log), _bus(bus) {}
+
+    void operator()(qvn::UsbChange change, const qvn::UsbDevice& device)
+    {
+        const std::pair place{device.bus, device.address};
+        if (change == qvn::UsbChange::arrived) {
+            if (qvn_usb_driver_for(device.vendor, device.product) != nullptr) {
+                tell(change, _known.insert_or_assign(place, claimed_by(_bus, device)).first->second);
+            }
+        }
+        else if (const auto kept = _known.find(place); kept != _known.end()) {
+            tell(change, kept->second);
+            _known.erase(kept);
+        }
+    }
+
+private:
+    void tell(qvn::UsbChange change, const qvn::ClaimedDevice& claimed) const
+    {
+        const qvn::UsbDevice& device = claimed.device;
+        _log.write(qvn::LogLevel::debug, "{:04x}:{:04x} {} at bus {} address {}", device.vendor, device.product,
+                   change == qvn::UsbChange::arrived ? "arrived" : "left", device.bus, device.address);
+        std::println("{}", qvn::change_line(change, claimed));
+        std::fflush(stdout);
+    }
+
+    const qvn::Log& _log;
+    const qvn::UsbBus& _bus;
+    // A device that left is told as it arrived.
+    std::map<std::pair<std::uint8_t, std::uint8_t>, qvn::ClaimedDevice> _known;
+};
+
+/// Tells each claimed device that arrives or leaves, one JSON line each, until the process is told to end.
+int command_watch(const qvn::Log& log, const Options& options)
+{
+    const auto bus = qvn::UsbBus::open(log);
+    if (!bus) {
+        log.write(qvn::LogLevel::error, "libusb did not start: {}", bus.error());
+        return 2;
+    }
+    sigset_t ending;
+    sigemptyset(&ending);
+    sigaddset(&ending, SIGINT);
+    sigaddset(&ending, SIGTERM);
+    std::atomic<bool> failed = false;
+    const std::jthread watching([&](const std::stop_token& stop) {
+        Departures departures(log, *bus);
+        const auto result = bus->watch(stop, std::ref(departures), [] {
+            std::println("{}", qvn::ready_line());
+            std::fflush(stdout);
+        });
+        if (!result) {
+            log.write(qvn::LogLevel::error, "{}", result.error());
+            failed = true;
+        }
+        // Wakes the waiting thread, which would otherwise wait for nothing.
+        if (!stop.stop_requested()) {
+            ::kill(::getpid(), SIGTERM);
+        }
+    });
+    const std::jthread supervising = qvn::watch_parent(log, options.parent, [] { ::kill(::getpid(), SIGTERM); });
+    int received = 0;
+    sigwait(&ending, &received);
+    log.write(qvn::LogLevel::info, "stopping on signal {}", received);
+    return failed ? 2 : 0;
 }
 
 }  // namespace
@@ -284,7 +412,7 @@ int main(int argc, char* argv[])
         return 2;
     }
     // Blocked before threads start, so the waiting one gets them.
-    if (options->command->serves) {
+    if (options->command->supervised) {
         sigset_t ending;
         sigemptyset(&ending);
         sigaddset(&ending, SIGINT);

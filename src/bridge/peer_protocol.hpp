@@ -38,6 +38,9 @@ public:
     /// @return Whether this version tells the quality of reception in the reply to `status`.
     [[nodiscard]] constexpr bool has_quality() const noexcept { return version_ >= 3; }
 
+    /// @return Whether this version tells in the reply to `status` whether the demodulator sees a carrier.
+    [[nodiscard]] constexpr bool has_carrier() const noexcept { return version_ >= 3; }
+
 private:
     int version_;
 };

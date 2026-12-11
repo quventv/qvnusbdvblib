@@ -83,6 +83,9 @@ private:
     void handle(Connection& connection, const std::string& line);
     void handle_opening(Connection& connection, const std::string& line);
     void handle_request(const std::string& line);
+    /// @param signal What the tuner answered when asked for its status.
+    /// @return Whether the status has failed for longer than the grace, which is a fault of the tuner.
+    [[nodiscard]] bool status_keeps_failing(const std::expected<Signal, TunerError>& signal);
     void follow_tuner();
     void pass_stream();
     void enter(State state);

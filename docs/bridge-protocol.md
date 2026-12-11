@@ -15,7 +15,7 @@ The other direction is not served: the client of qvntuner that speaks version 3 
 A Unix domain stream socket. There is no default path: whoever starts the process names it.
 
 ```
-qvnusbdvb serve --socket <path> [--firmware <folder>] [--log trace|debug|info|warn|error]
+qvnusbdvb serve --socket <path> [--device <bus>:<address>] [--firmware <folder>] [--log trace|debug|info|warn|error]
 ```
 
 | Point | Behaviour |
@@ -26,7 +26,8 @@ qvnusbdvb serve --socket <path> [--firmware <folder>] [--log trace|debug|info|wa
 | Leftover socket | replaced when nobody listens on it; any other file at the path is refused |
 | Lock | `<path>.lock`, held while a server lives and left behind; a second server on the same path is refused |
 | End | `SIGINT` or `SIGTERM`; the socket file is removed |
-| Exit status | 0 ended on request, 2 command line, USB or socket failure, 4 no supported tuner, 5 tuner unusable |
+| `--device <bus>:<address>` | the device to serve, as `qvnusbdvb probe --json` lists it, instead of the first one a driver claims; a device that loads its firmware and appears again is followed at the same bus and ports only |
+| Exit status | 0 ended on request, 2 command line, USB or socket failure, 4 no supported tuner or none at the place `--device` names, 5 tuner unusable |
 | `--child <pid>` | the driver of a supervising program: it ends, with status 0, once that process ends, once it cannot be watched (written as an error) or once the device is gone and its client has been told |
 
 One process serves one tuner. There is a server for macOS only: the protocol has no Windows transport, and
@@ -82,7 +83,7 @@ also arrive on this connection, between replies; they have `event` and never `ok
 | Request | Fields of a successful reply |
 |---|---|
 | `{"command":"info"}` | `name` (string), `delivery_systems` (those the tuner receives, of `"DVBT"`, `"DVBT2"` and, for version 3, `"DVBC"`), `state`; for version 3 also `capabilities` |
-| `{"command":"status"}` | `state`, `stream_bytes`, `discarded_bytes`, `overflows`; while tuned also `strength_mdbm` and `cnr_mdb`, and for version 3 `quality_percent` |
+| `{"command":"status"}` | `state`, `stream_bytes`, `discarded_bytes`, `overflows`; while tuned also `strength_mdbm` and `cnr_mdb`, and for version 3 `quality_percent` and `carrier` |
 | `{"command":"tune",...}` | none |
 | `{"command":"stop"}` | none |
 
@@ -93,6 +94,10 @@ treats an absent one as unknown.
 `quality_percent` (version 3) is the share of the blocks received since the previous `status` that had no error
 left, an integer from 0 to 100. It is absent where the driver does not count blocks, on the first `status` after
 a `tune`, and when no block arrived in between.
+
+`carrier` (version 3) is whether the demodulator sees a carrier on the frequency tuned, whether or not it has locked, so a program that
+points an antenna reads it with `strength_mdbm` before a lock. It is absent until the demodulator has answered since the last `tune`,
+and where the tuner is not tuned. The server asks the demodulator every 50 ms; a `status` reads the last answer.
 
 ### capabilities
 
@@ -210,4 +215,5 @@ that leaves more than 64 KiB of replies unread is closed.
 
 ## Not in version 3
 
-PID filtering, more than one tuner or client, and noticing that a removed device has come back.
+PID filtering, more than one tuner or client, and noticing that a removed device has come back: `qvnusbdvb watch --json` tells a program
+when it has, outside this protocol, and the program starts `serve` again.
