@@ -4,6 +4,7 @@
 #include <libusb.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <span>
 #include <utility>
@@ -334,6 +335,24 @@ void LibusbTransport::read_text(std::uint8_t index, std::span<char> out) const
         log().write(LogLevel::debug, "string descriptor {} cannot be read", index);
         out[0] = '\0';
     }
+}
+
+UsbPlacement LibusbTransport::placement() const
+{
+    libusb_device* const device = libusb_get_device(_device);
+    UsbPlacement placed{.bus = libusb_get_bus_number(device)};
+    std::array<std::uint8_t, 8> ports{};
+    if (const int depth = libusb_get_port_numbers(device, ports.data(), static_cast<int>(ports.size())); depth > 0) {
+        placed.ports.assign(ports.begin(), ports.begin() + depth);
+    }
+    libusb_device_descriptor descriptor{};
+    if (libusb_get_device_descriptor(device, &descriptor) == LIBUSB_SUCCESS && descriptor.iSerialNumber != 0) {
+        std::array<unsigned char, 255> text{};
+        if (const int length = libusb_get_string_descriptor_ascii(_device, descriptor.iSerialNumber, text.data(), static_cast<int>(text.size())); length > 0) {
+            placed.serial.emplace(reinterpret_cast<const char*>(text.data()), static_cast<std::size_t>(length));
+        }
+    }
+    return placed;
 }
 
 qvn_usb_status LibusbTransport::describe_alternates(qvn_usb_description& description, const libusb_config_descriptor& config) const

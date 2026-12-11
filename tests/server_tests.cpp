@@ -733,7 +733,8 @@ void capabilities_of_the_tuner()
         const json info = ask(*control, {{"command", "info"}});
         check(info.contains("capabilities"), "a version 3 client to be told the capabilities, got " + info.dump());
         const json capabilities = info.value("capabilities", json::object());
-        check(capabilities.value("usb", json()) == json({{"vendor", "0fe9"}, {"product", "00a1"}}), "the identifiers as four lowercase digits, got " + capabilities.dump());
+        check(capabilities.value("usb", json()) == json({{"vendor", "0fe9"}, {"product", "00a1"}, {"bus", nullptr}, {"port_path", nullptr}, {"serial", nullptr}}),
+              "the identifiers as four lowercase digits and no place that the tuner does not know, got " + capabilities.dump());
         check(capabilities.value("driver", std::string()) == "si2168", "the driver");
         check(capabilities.value("frequency_hz", json()) == json({{"min", 48'000'000}, {"max", 870'000'000}}), "the frequency limits");
         check(capabilities.value("symbol_rate", json()) == json({{"min", 1'000'000}, {"max", 7'200'000}}), "the symbol rate limits");
@@ -743,6 +744,37 @@ void capabilities_of_the_tuner()
         const auto control = running.open("control", {}, 2);
         const json info = ask(*control, {{"command", "info"}});
         check(!info.contains("capabilities") && info.value("name", std::string()) == "Scripted tuner", "a version 2 client to be told no capabilities, got " + info.dump());
+    }
+}
+
+void capabilities_tell_where_the_device_is()
+{
+    Running running;
+    qvn::bridge::Capabilities described;
+    described.vendor_id = 0x2040;
+    described.product_id = 0x8268;
+    described.bus = 2;
+    described.port_path = {1, 3};
+    described.serial = "0014248576";
+    running.tuner.describe(described);
+    {
+        const auto control = running.open("control");
+        const json usb = ask(*control, {{"command", "info"}}).value("capabilities", json::object()).value("usb", json::object());
+        check(usb == json({{"vendor", "2040"}, {"product", "8268"}, {"bus", 2}, {"port_path", {1, 3}}, {"serial", "0014248576"}}), "the place and the serial, got " + usb.dump());
+    }
+    qvn::bridge::Capabilities without_ports = described;
+    without_ports.port_path.clear();
+    without_ports.serial.reset();
+    running.tuner.describe(without_ports);
+    {
+        const auto control = running.open("control");
+        const json bare = ask(*control, {{"command", "info"}}).value("capabilities", json::object()).value("usb", json::object());
+        check(bare.value("bus", 0) == 2 && bare.value("port_path", json(1)).is_null() && bare.value("serial", json(1)).is_null(), "no ports and no serial as null, got " + bare.dump());
+    }
+    {
+        const auto control = running.open("control", {}, 2);
+        const json old_info = ask(*control, {{"command", "info"}});
+        check(!old_info.contains("capabilities") && old_info.dump().find("0014248576") == std::string::npos, "a version 2 client to be told neither the place nor the serial, got " + old_info.dump());
     }
 }
 
@@ -760,14 +792,14 @@ void capabilities_a_driver_does_not_give()
     partial.product_id = 0x0005;
     running.tuner.describe(partial);
     const json usb = ask(*control, {{"command", "info"}}).value("capabilities", json::object()).value("usb", json());
-    check(usb == json({{"vendor", nullptr}, {"product", "0005"}}), "a missing identifier alone to be null, got " + usb.dump());
+    check(usb == json({{"vendor", nullptr}, {"product", "0005"}, {"bus", nullptr}, {"port_path", nullptr}, {"serial", nullptr}}), "a missing identifier alone to be null, got " + usb.dump());
 
     qvn::bridge::Capabilities zero;
     zero.vendor_id = 0;
     zero.product_id = 0;
     running.tuner.describe(zero);
     const json zeros = ask(*control, {{"command", "info"}}).value("capabilities", json::object()).value("usb", json(1));
-    check(zeros == json({{"vendor", "0000"}, {"product", "0000"}}), "an identifier of zero to be told as it is, got " + zeros.dump());
+    check(zeros == json({{"vendor", "0000"}, {"product", "0000"}, {"bus", nullptr}, {"port_path", nullptr}, {"serial", nullptr}}), "an identifier of zero to be told as it is, got " + zeros.dump());
 
     qvn::bridge::Capabilities stated;
     stated.frequency_hz = qvn::bridge::Range{1, 1};
@@ -965,6 +997,7 @@ int main(int argc, char* argv[])
         {"a_run_that_cannot_wait", a_run_that_cannot_wait},
         {"versions_of_the_protocol", versions_of_the_protocol},
         {"capabilities_of_the_tuner", capabilities_of_the_tuner},
+        {"capabilities_tell_where_the_device_is", capabilities_tell_where_the_device_is},
         {"capabilities_a_driver_does_not_give", capabilities_a_driver_does_not_give},
         {"cable_carriers", cable_carriers},
         {"cable_is_for_version_three_and_a_cable_tuner", cable_is_for_version_three_and_a_cable_tuner},

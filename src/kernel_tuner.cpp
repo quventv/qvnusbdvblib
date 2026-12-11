@@ -51,7 +51,8 @@ std::optional<bridge::Range> range_of(std::uint32_t lowest, std::uint32_t highes
 }
 
 /// @return What the frontend and the device say of themselves.
-bridge::Capabilities capabilities_of(const qvn_tuner* tuner, const qvn_device* device, const qvn_usb_description& description)
+bridge::Capabilities capabilities_of(const qvn_tuner* tuner, const qvn_device* device, const qvn_usb_description& description,
+                                     const UsbPlacement& placement)
 {
     qvn_capabilities reported{};
     qvn_tuner_capabilities(tuner, &reported);
@@ -59,6 +60,10 @@ bridge::Capabilities capabilities_of(const qvn_tuner* tuner, const qvn_device* d
     // Zero means unread; here alone it becomes unknown.
     if (description.vendor != 0) { capabilities.vendor_id = description.vendor; }
     if (description.product != 0) { capabilities.product_id = description.product; }
+    UsbPlacement placed = placement;
+    capabilities.bus = placed.bus;
+    capabilities.port_path = std::move(placed.ports);
+    capabilities.serial = std::move(placed.serial);
     if (const char* driver = qvn_device_driver(device)) {
         capabilities.driver = driver;
     }
@@ -89,7 +94,7 @@ std::expected<std::unique_ptr<KernelTuner>, std::string> KernelTuner::open(const
         if (tuner != nullptr) {
             if (auto received = received_by(tuner); !received.empty()) {
                 return std::unique_ptr<KernelTuner>(new KernelTuner(log, transport, device, tuner, std::move(received),
-                                                                    capabilities_of(tuner, device, description)));
+                                                                    capabilities_of(tuner, device, description, transport.placement())));
             }
         }
         refusal = tuner != nullptr ? "the tuner receives no terrestrial or cable system" : "the driver bound the device and registered no tuner";

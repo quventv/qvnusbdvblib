@@ -10,6 +10,7 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 - Serve the device named by `serve --device <bus>:<address>` instead of the first one a driver claims, and follow a device that loads its firmware and appears again only at the same bus and ports, so that two attached tuners are served by two processes.
 - Write `probe --json`: one line with the number of devices seen and, for each claimed one, its identifiers, bus, address, the ports that lead to it, its serial number and its driver. The text of `probe` stays as it was and is no contract.
 - Write `watch --json`: one line of JSON for each claimed device attached, a line `{"event":"ready"}`, then one for each claimed device that arrives or leaves, from the hotplug notices of libusb, so that a program learns that a removed tuner is back without running `probe` again and again.
+- Tell in the `capabilities.usb` of the reply to `info` of protocol 3 the bus, the ports from the root hub and the serial number of the device served, so that a program that reads the tuner tells two units of one model apart and knows the one that came back on another port; each is `null` where not known, and a client that reads only the identifiers is not affected.
 - Tell in the reply to `status` of protocol 3, as `carrier`, whether the demodulator sees a carrier, for a program that points an antenna before there is a lock. A client of protocol 2 reads no new field.
 
 ### Changed

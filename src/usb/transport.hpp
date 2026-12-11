@@ -16,9 +16,12 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <span>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace qvn {
 
@@ -45,6 +48,16 @@ private:
     Completion _completion;
     State _state = State::idle;
     int _killers = 0;
+};
+
+/// Where a device is plugged in and the serial number it states, each part nothing where the transport does not know it.
+struct UsbPlacement {
+    /// The number of the bus the device is on.
+    std::optional<std::uint8_t> bus = std::nullopt;
+    /// The ports from the root hub to the device; empty where the system does not say.
+    std::vector<std::uint8_t> ports = {};
+    /// The serial number string of the device.
+    std::optional<std::string> serial = std::nullopt;
 };
 
 /// An open device. Leaves move the bytes; this class decides when completions run and what waits.
@@ -102,6 +115,9 @@ public:
     /// @param description Receives them, zeroed first.
     /// @return QVN_USB_OK; QVN_USB_FAILED when the device has more than a description holds.
     [[nodiscard]] virtual qvn_usb_status describe(qvn_usb_description& description) = 0;
+
+    /// @return Where the device is plugged in; a transport that is no real bus knows nothing of it.
+    [[nodiscard]] virtual UsbPlacement placement() const { return {}; }
 
 protected:
     /// @param log Where refusals and anomalies are written. It must outlive the transport.

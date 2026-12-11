@@ -36,6 +36,7 @@ public:
     ~LibusbTransport() override;
 
     [[nodiscard]] qvn_usb_status describe(qvn_usb_description& description) override;
+    [[nodiscard]] UsbPlacement placement() const override;
 
     /// @return How many libusb errors had no status of their own and were told as a failure.
     [[nodiscard]] std::uint64_t unmapped_errors() const noexcept { return _unmapped_errors.load(); }

@@ -104,7 +104,7 @@ if(BUILD_TESTING)
         a_supervised_server_ends_with_an_idle_device
         passing_and_lasting_status_faults slow_stream_client
         stream_close_reasons client_that_leaves silent_connections socket_files a_socket_is_named_without_its_folder a_run_that_cannot_wait
-        versions_of_the_protocol capabilities_of_the_tuner capabilities_a_driver_does_not_give cable_carriers
+        versions_of_the_protocol capabilities_of_the_tuner capabilities_tell_where_the_device_is capabilities_a_driver_does_not_give cable_carriers
         cable_is_for_version_three_and_a_cable_tuner quality_of_reception quality_is_not_told_to_version_two
         carrier_of_the_demodulator carrier_is_not_told_to_version_two delivery_table_and_peer_protocol)
     add_subdirectory(tests/architecture)

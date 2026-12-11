@@ -93,7 +93,10 @@ void describe(Json& message, const Tuner& tuner)
     const Capabilities capabilities = tuner.capabilities();
     Json usb = nullptr;
     if (capabilities.vendor_id || capabilities.product_id) {
-        usb = Json{{"vendor", identifier_of(capabilities.vendor_id)}, {"product", identifier_of(capabilities.product_id)}};
+        usb = Json{{"vendor", identifier_of(capabilities.vendor_id)}, {"product", identifier_of(capabilities.product_id)},
+                   {"bus", capabilities.bus ? Json(*capabilities.bus) : Json(nullptr)},
+                   {"port_path", capabilities.port_path.empty() ? Json(nullptr) : Json(capabilities.port_path)},
+                   {"serial", capabilities.serial ? Json(*capabilities.serial) : Json(nullptr)}};
     }
     message["capabilities"] = Json{{"usb", std::move(usb)},
         {"driver", capabilities.driver ? Json(*capabilities.driver) : Json(nullptr)},

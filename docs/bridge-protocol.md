@@ -104,14 +104,14 @@ and where the tuner is not tuned. The server asks the demodulator every 50 ms; a
 For version 3 the reply to `info` carries what the tuner says of itself before any tuning:
 
 ```
-"capabilities":{"usb":{"vendor":"0fe9","product":"00a1"},"driver":"si2168",
+"capabilities":{"usb":{"vendor":"0fe9","product":"00a1","bus":2,"port_path":[1],"serial":null},"driver":"si2168",
  "frequency_hz":{"min":48000000,"max":870000000},"symbol_rate":{"min":1000000,"max":7200000},
  "multiple_plp":true,"fec_auto":true}
 ```
 
 | Field | Value |
 |---|---|
-| `usb` | `{"vendor","product"}`, each four lowercase hexadecimal digits or `null` where the tuner does not know it; `null` when it knows neither |
+| `usb` | `{"vendor","product","bus","port_path","serial"}`: `vendor` and `product` are four lowercase hexadecimal digits or `null` where the tuner does not know it; `bus` is the number of the bus, `port_path` the ports from the root hub to the device and `serial` its serial number string, each `null` where the tuner does not know it; the whole is `null` when it knows neither identifier |
 | `driver` | the name of the driver that serves the device, or `null` |
 | `frequency_hz` | `{"min","max"}` in hertz, the lower not above the higher, or `null` when the driver states no usable limits |
 | `symbol_rate` | `{"min","max"}` in bauds, the lower not above the higher, or `null` when the driver states no usable limits |

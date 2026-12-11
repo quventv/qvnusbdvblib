@@ -94,6 +94,11 @@ struct Capabilities {
     /// The USB identifiers of the device.
     std::optional<std::uint16_t> vendor_id = std::nullopt;
     std::optional<std::uint16_t> product_id = std::nullopt;
+    /// The bus the device is on, and the ports from the root hub to it; empty where the system does not say.
+    std::optional<std::uint8_t> bus = std::nullopt;
+    std::vector<std::uint8_t> port_path = {};
+    /// The serial number string of the device.
+    std::optional<std::string> serial = std::nullopt;
     /// The name of the driver that serves the device.
     std::optional<std::string> driver = std::nullopt;
     /// The centre frequencies the frontend covers, in hertz.
