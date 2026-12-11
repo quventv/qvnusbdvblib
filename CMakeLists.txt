@@ -81,7 +81,7 @@ endfunction()
 if(BUILD_TESTING)
     qvn_cases(transport qvnusbdvb_transport_tests
         control_round_trip short_read silent_control_times_out completions_on_their_own_thread resubmission_keeps_order
-        blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer
+        blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal identical_warnings_are_written_five_times_a_window kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer
         endpoint_stall removal_and_return destruction_with_transfers_under_way released_inside_its_completion
         isochronous_packets many_threads libusb_refuses_an_absent_device)
     qvn_cases(bring_up qvnusbdvb_bring_up_tests

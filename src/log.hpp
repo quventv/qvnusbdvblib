@@ -4,10 +4,16 @@
 
 #pragma once
 
+#include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <format>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <print>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -16,11 +22,67 @@ namespace qvn {
 /// How much a message matters.
 enum class LogLevel { trace, debug, info, warn, error };
 
-/// Writes the messages at or above a threshold to standard error.
+/// Lets one line through a few times in a window and counts the rest, so that a fault that repeats fills no log.
+class RepeatLimit final {
+public:
+    /// The most times one line is let through in a window.
+    static constexpr int repeats = 5;
+
+    /// @param window How long a line is counted before it may be written again.
+    explicit RepeatLimit(std::chrono::steady_clock::duration window) noexcept : _window(window) {}
+
+    /// Counts one line.
+    /// @param line The whole line, its level included.
+    /// @return Nothing when the line is held back; otherwise how many times it was held back in its previous window.
+    [[nodiscard]] std::optional<std::size_t> admit(const std::string& line)
+    {
+        const std::lock_guard lock(_lock);
+        const auto now = std::chrono::steady_clock::now();
+        // Ended windows are forgotten; a held count only after ten.
+        if (_seen.size() > 256) {
+            std::erase_if(_seen, [&](const auto& entry) {
+                const auto age = now - entry.second.start;
+                return age >= _window * 10 || (age >= _window && entry.second.held == 0);
+            });
+        }
+        auto [found, added] = _seen.try_emplace(line, Count{now, 0, 0});
+        Count& count = found->second;
+        std::size_t held_before = 0;
+        if (!added && now - count.start >= _window) {
+            held_before = std::exchange(count.held, 0);
+            count.start = now;
+            count.written = 0;
+        }
+        if (count.written >= repeats) {
+            ++count.held;
+            return std::nullopt;
+        }
+        ++count.written;
+        return held_before;
+    }
+
+private:
+    /// What one line has done in its window.
+    struct Count {
+        std::chrono::steady_clock::time_point start;
+        int written;
+        std::size_t held;
+    };
+
+    std::chrono::steady_clock::duration _window;
+    std::mutex _lock;
+    std::map<std::string, Count> _seen;
+};
+
+/// Writes the messages at or above a threshold to standard error; a warning or an error at most five times a window.
 class Log final {
 public:
     /// @param threshold The lowest level written.
-    explicit Log(LogLevel threshold) noexcept : _threshold(threshold) {}
+    /// @param window How long one warning or error is written at most five times; a copy of the log shares the count.
+    explicit Log(LogLevel threshold, std::chrono::steady_clock::duration window = std::chrono::minutes(1)) :
+        _threshold(threshold), _limit(std::make_shared<RepeatLimit>(window))
+    {
+    }
 
     /// @param name One of trace, debug, info, warn and error.
     /// @return The level of that name, or nothing when there is none.
@@ -34,15 +96,31 @@ public:
         return std::nullopt;
     }
 
-    /// Writes one message when its level reaches the threshold.
+    /// Writes one message when its level reaches the threshold. A warning or an error written five times in a window is
+    /// held back until the window ends; the next time it is written, the count of what was held back follows it.
     /// @param level The level of the message.
     /// @param format The format of the message.
     /// @param arguments The values the format reads.
     template <class... Arguments>
     void write(LogLevel level, std::format_string<Arguments...> format, Arguments&&... arguments) const
     {
-        if (level >= _threshold) {
-            std::println(stderr, "{}: {}", label(level), std::format(format, std::forward<Arguments>(arguments)...));
+        if (level < _threshold) {
+            return;
+        }
+        const std::string line = std::format("{}: {}", label(level), std::format(format, std::forward<Arguments>(arguments)...));
+        if (level < LogLevel::warn) {
+            std::println(stderr, "{}", line);
+            return;
+        }
+        const std::optional<std::size_t> held = _limit->admit(line);
+        if (!held) {
+            return;
+        }
+        if (*held == 0) {
+            std::println(stderr, "{}", line);
+        }
+        else {
+            std::println(stderr, "{} ({} more held back in the last window)", line, *held);
         }
     }
 
@@ -61,6 +139,7 @@ private:
     }
 
     LogLevel _threshold;
+    std::shared_ptr<RepeatLimit> _limit;
 };
 
 }  // namespace qvn

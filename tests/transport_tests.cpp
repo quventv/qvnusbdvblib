@@ -15,6 +15,8 @@
 #include <memory>
 #include <numeric>
 #include <semaphore>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -229,6 +231,32 @@ void kill_from_a_completion_writes_no_refusal()
     check(written.find("refused") == std::string::npos, "a kill from a completion, which only asks, to write no refusal");
 }
 
+void identical_warnings_are_written_five_times_a_window()
+{
+    const qvn::Log limited(qvn::LogLevel::info, 300ms);
+    const auto count = [](const std::string& written, std::string_view line) {
+        std::size_t found = 0;
+        for (std::size_t at = written.find(line); at != std::string::npos; at = written.find(line, at + line.size())) {
+            ++found;
+        }
+        return found;
+    };
+    const std::string first = qvn::testing::captured_error([&] {
+        for (int time = 0; time < 8; ++time) {
+            limited.write(qvn::LogLevel::error, "the tuner answered {}", -5);
+            limited.write(qvn::LogLevel::info, "tuner state: {}", "locked");
+        }
+        limited.write(qvn::LogLevel::warn, "another fault");
+    });
+    check(count(first, "error: the tuner answered -5") == 5, "an error to be written five times in its window");
+    check(count(first, "info: tuner state: locked") == 8, "an information to be written every time");
+    check(count(first, "warn: another fault") == 1, "another warning to have a count of its own");
+    std::this_thread::sleep_for(350ms);
+    const std::string next = qvn::testing::captured_error([&] { limited.write(qvn::LogLevel::error, "the tuner answered {}", -5); });
+    check(next.find("error: the tuner answered -5 (3 more held back in the last window)") != std::string::npos,
+          "the next window to write the error again with the count held back, got " + next);
+}
+
 void kill_waits_for_the_completion()
 {
     Counter device;
@@ -421,6 +449,7 @@ int main(int argc, char* argv[])
         {"resubmission_keeps_order", resubmission_keeps_order},
         {"blocking_calls_refused_in_completion", blocking_calls_refused_in_completion},
         {"kill_from_a_completion_writes_no_refusal", kill_from_a_completion_writes_no_refusal},
+        {"identical_warnings_are_written_five_times_a_window", identical_warnings_are_written_five_times_a_window},
         {"kill_waits_for_the_completion", kill_waits_for_the_completion},
         {"kill_stops_a_resubmitting_transfer", kill_stops_a_resubmitting_transfer},
         {"busy_transfer", busy_transfer},
