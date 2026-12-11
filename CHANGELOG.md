@@ -4,11 +4,16 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
 ### Added
 - Serve the device named by `serve --device <bus>:<address>` instead of the first one a driver claims, and follow a device that loads its firmware and appears again only at the same bus and ports, so that two attached tuners are served by two processes.
 - Write `probe --json`: one line with the number of devices seen and, for each claimed one, its identifiers, bus, address, the ports that lead to it, its serial number and its driver. The text of `probe` stays as it was and is no contract.
 - Write `watch --json`: one line of JSON for each claimed device attached, a line `{"event":"ready"}`, then one for each claimed device that arrives or leaves, from the hotplug notices of libusb, so that a program learns that a removed tuner is back without running `probe` again and again.
 - Tell in the reply to `status` of protocol 3, as `carrier`, whether the demodulator sees a carrier, for a program that points an antenna before there is a lock. A client of protocol 2 reads no new field.
+
+### Changed
+- Compile the sources of the imported drivers, of the shim and of the two files of the glue that use `container_of` with three checks of the undefined behaviour sanitizer off, so that a sanitized run with a tuner plugged in no longer writes the thirty lines that the Linux idioms of those sources trip. The build for distribution is unchanged.
 
 ## [0.2.4] - 2026-12-11
 
