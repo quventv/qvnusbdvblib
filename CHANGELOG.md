@@ -4,6 +4,9 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ## [Unreleased]
 
+### Changed
+- Say in the document of the bridge how a program makes the identity of a device from the `capabilities.usb` of `info`: the vendor, the product and the serial number together, since a serial number is unique only within a model, and the bus with the ports where there is none.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

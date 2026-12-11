@@ -118,6 +118,12 @@ For version 3 the reply to `info` carries what the tuner says of itself before a
 | `multiple_plp` | whether the frontend selects among the pipes of a multiple-stream carrier: `true`, `false`, or `null` where the tuner does not know |
 | `fec_auto` | whether the frontend detects the error correction itself: `true`, `false`, or `null` where the tuner does not know |
 
+A program that tells devices apart reads the model and the serial number together. A serial number is unique only within a
+model, and units of different models can state the same one, so its identity is the vendor, the product and the serial number. A
+device that states no serial number is named by `bus` and `port_path` together: the ports alone repeat from one bus to another.
+Two units of one model that state one and the same serial number cannot be told apart by what `info` says. The serial number
+travels on this socket alone, whose mode is `0600`, and the driver writes it in no log line.
+
 The counters belong to the control connection: they start at zero when it opens and are not reset by
 `tune`. `stream_bytes` counts what was queued for the stream connection, `discarded_bytes` what arrived
 with no stream connection open, `overflows` the times the driver dropped data that was not read in time.
