@@ -165,6 +165,12 @@ foreach(part defs file func i2c i2c_mux idr mod_param radix section struct task 
 endforeach()
 # The shim still defines class_create with its old arguments.
 set_source_files_properties(${shim_sources} PROPERTIES COMPILE_DEFINITIONS QVN_SHIM_SOURCE)
+# Linux idioms such as container_of trip these checks.
+set(kernel_idiom_checks)
+if(QVN_SANITIZE MATCHES "undefined")
+    set(kernel_idiom_checks -fno-sanitize=null,alignment,object-size)
+    set_source_files_properties(${driver_sources} ${shim_sources} PROPERTIES COMPILE_OPTIONS "${kernel_idiom_checks}")
+endif()
 
 # How a file of the kernel side is compiled.
 add_library(qvnkernelside INTERFACE)
@@ -198,6 +204,8 @@ set_source_files_properties(
     src/kernel/binding.c src/kernel/dvb.c src/kernel/firmware.c src/kernel/host.c src/kernel/regmap_caches.c
     src/kernel/remote.c src/kernel/usb_core.c tests/kernel/harness.c tests/kernel/solohd_chips.c
     PROPERTIES COMPILE_OPTIONS "-std=gnu23")
+# The two files of the glue that use container_of.
+set_property(SOURCE src/kernel/firmware.c src/kernel/usb_core.c APPEND PROPERTY COMPILE_OPTIONS ${kernel_idiom_checks})
 target_link_libraries(qvnharness PRIVATE qvnkernelside)
 target_include_directories(qvnharness PRIVATE tests/kernel INTERFACE tests/kernel)
 
