@@ -194,7 +194,7 @@ set_source_files_properties(
 target_link_libraries(qvnharness PRIVATE qvnkernelside)
 target_include_directories(qvnharness PRIVATE tests/kernel INTERFACE tests/kernel)
 
-add_executable(qvnusbdvb src/main.cpp src/kernel_tuner.cpp)
+add_executable(qvnusbdvb src/main.cpp src/kernel_tuner.cpp src/parent_watch.cpp)
 target_compile_definitions(qvnusbdvb PRIVATE QVN_VERSION="${PROJECT_VERSION}")
 target_link_libraries(qvnusbdvb PRIVATE qvnkernel qvnhost)
 add_executable(qvnusbdvb_tests tests/probe_tests.cpp)
@@ -204,7 +204,9 @@ add_executable(qvnusbdvb_bridge_tests tests/kernel/bridge_tests.cpp)
 target_link_libraries(qvnusbdvb_bridge_tests PRIVATE qvnharness qvnkernel qvnsimulation)
 add_executable(qvnusbdvb_device_tests tests/kernel/device_tests.cpp src/kernel_tuner.cpp)
 target_link_libraries(qvnusbdvb_device_tests PRIVATE qvnkernel qvnsimulation nlohmann_json::nlohmann_json)
-foreach(target qvnusbdvb qvnusbdvb_tests qvnusbdvb_bridge_tests qvnusbdvb_device_tests)
+add_executable(qvnusbdvb_parent_tests tests/parent_watch_tests.cpp src/parent_watch.cpp)
+target_include_directories(qvnusbdvb_parent_tests PRIVATE src tests)
+foreach(target qvnusbdvb qvnusbdvb_tests qvnusbdvb_bridge_tests qvnusbdvb_device_tests qvnusbdvb_parent_tests)
     target_compile_options(${target} PRIVATE ${own_warnings})
 endforeach()
 
@@ -220,6 +222,8 @@ if(BUILD_TESTING)
         no_signal says_what_it_is
         demodulator_without_firmware removed_while_streaming removed_while_idle_and_released_while_streaming
         isochronous_device through_the_socket)
+    qvn_cases(parent qvnusbdvb_parent_tests a_supervisor_that_ends_ends_this_process a_supervisor_already_ended_is_named_so
+        a_watch_that_cannot_be_set_is_an_error a_stopped_watch_ends_nothing)
     add_test(NAME serve_without_a_device
         COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -P ${CMAKE_SOURCE_DIR}/cmake/ServeWithoutDevice.cmake)
     set_tests_properties(serve_without_a_device PROPERTIES

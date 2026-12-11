@@ -18,6 +18,7 @@
 #include "kernel_messages.hpp"
 #include "kernel_tuner.hpp"
 #include "log.hpp"
+#include "parent_watch.hpp"
 #include "usb/libusb_transport.hpp"
 #include "usb_bus.hpp"
 
@@ -36,7 +37,6 @@
 #include <span>
 #include <string_view>
 #include <charconv>
-#include <sys/event.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -125,39 +125,6 @@ std::optional<Options> parse(std::span<char* const> arguments)
     }
     return options;
 }
-/// Ends this process once its supervisor has ended, so that no driver outlives it holding the device.
-/// @param log Where a watch that cannot be set is written.
-/// @param parent The supervisor, or zero for none.
-/// @return The watching thread, which does nothing without a supervisor.
-std::jthread watch_parent(const qvn::Log& log, pid_t parent)
-{
-    if (parent == 0) {
-        return {};
-    }
-    return std::jthread([&log, parent](const std::stop_token& stop) {
-        const int queue = ::kqueue();
-        struct kevent watch{};
-        EV_SET(&watch, static_cast<uintptr_t>(parent), EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, nullptr);
-        bool ended = false;
-        if (queue < 0 || ::kevent(queue, &watch, 1, nullptr, 0, nullptr) < 0) {
-            // A supervisor already gone cannot be watched.
-            ended = true;
-            log.write(qvn::LogLevel::info, "the supervising process cannot be watched");
-        }
-        const timespec patience{.tv_sec = 0, .tv_nsec = 200'000'000};
-        while (!ended && !stop.stop_requested()) {
-            struct kevent event{};
-            ended = ::kevent(queue, nullptr, 0, &event, 1, &patience) > 0;
-        }
-        if (queue >= 0) {
-            ::close(queue);
-        }
-        if (ended && !stop.stop_requested()) {
-            ::kill(::getpid(), SIGTERM);
-        }
-    });
-}
-
 /// A device in use: the tuner is released before the transport it speaks through.
 struct Opened {
     std::unique_ptr<qvn::LibusbTransport> transport;
@@ -240,7 +207,7 @@ int serve(const qvn::Log& log, const Options& options, const qvn::UsbBus& bus, s
             ::kill(::getpid(), SIGTERM);
         }
     });
-    const std::jthread watching = watch_parent(log, options.parent);
+    const std::jthread watching = qvn::watch_parent(log, options.parent, [] { ::kill(::getpid(), SIGTERM); });
     std::println("serving {} on {}", opened->tuner->name(), options.socket.string());
     // The starter waits for this line; flush it.
     std::fflush(stdout);

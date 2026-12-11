@@ -69,7 +69,7 @@ qvnusbdvb --version
 | `--version` | Writes `qvnusbdvb <version>`, the version of the project, and ends with 0; it opens no device. |
 | `serve` | Binds the first claimed device and serves its tuner on the socket until `SIGINT` or `SIGTERM`. It follows a device that loads its firmware and appears again. |
 
-`--log` defaults to `warn`; one warning or error is written at most five times a minute, and the next time it comes it says how many times it was held back. `--firmware` names the folder the drivers read firmware from and must exist. With `--child`, `serve` also ends once the process with that identifier ends or the device is gone and its client has been told, so that no driver outlives its supervisor holding the device.
+`--log` defaults to `warn`; one warning or error is written at most five times a minute, and the next time it comes it says how many times it was held back. `--firmware` names the folder the drivers read firmware from and must exist. With `--child`, `serve` also ends once the process with that identifier ends or the device is gone and its client has been told, so that no driver outlives its supervisor holding the device; it also ends, writing an error, when that process cannot be watched.
 
 `serve` writes one line to standard output, `serving <tuner> on <path>`, once clients can connect. A program that starts it reads that line and the exit status, and nothing else.
 
