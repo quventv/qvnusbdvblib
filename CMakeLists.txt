@@ -223,7 +223,12 @@ if(BUILD_TESTING)
     add_test(NAME serve_without_a_device
         COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -P ${CMAKE_SOURCE_DIR}/cmake/ServeWithoutDevice.cmake)
     set_tests_properties(serve_without_a_device PROPERTIES
-        PASS_REGULAR_EXPRESSION "no supported tuner is attached" SKIP_REGULAR_EXPRESSION "a tuner is plugged in" TIMEOUT 60)
+        SKIP_REGULAR_EXPRESSION "^skipped: a tuner is plugged in" TIMEOUT 60)
+    get_test_property(serve_without_a_device PASS_REGULAR_EXPRESSION serve_pass_pattern)
+    add_test(NAME serve_without_a_device_contract
+        COMMAND ${CMAKE_COMMAND} "-DPASS_PATTERN=${serve_pass_pattern}" -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/ServeWithoutDevice.cmake
+            -DWORK=${CMAKE_BINARY_DIR}/serve_contract -P ${CMAKE_SOURCE_DIR}/cmake/ServeWithoutDeviceContract.cmake)
+    set_tests_properties(serve_without_a_device_contract PROPERTIES TIMEOUT 30)
     add_test(NAME devices_lists_what_the_drivers_support COMMAND qvnusbdvb devices)
     set_tests_properties(devices_lists_what_the_drivers_support PROPERTIES PASS_REGULAR_EXPRESSION "Devices listed: [0-9]+" TIMEOUT 60)
     string(REPLACE "." "\\." version_pattern "${PROJECT_VERSION}")
