@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <thread>
+#include <type_traits>
 #include <unistd.h>
 
 using namespace std::chrono_literals;
@@ -659,6 +660,23 @@ void socket_files()
     check(!listen("/nowhere/at/all.sock"), "a folder that does not exist to be reported");
 }
 
+void a_socket_is_named_without_its_folder()
+{
+    const Folder folder;
+    ScriptedTuner tuner;
+    const qvn::Log verbose(qvn::LogLevel::info);
+    const std::string file = folder.socket().filename().string();
+    const std::string parent = folder.socket().parent_path().string();
+    std::decay_t<decltype(Server::listen(verbose, tuner, ServerOptions{}))> first;
+    const std::string written = qvn::testing::captured_error([&] { first = Server::listen(verbose, tuner, ServerOptions{.socket = folder.socket()}); });
+    check(first.has_value(), "a server");
+    check(written.find(file) != std::string::npos, "the socket to be named in the log");
+    check(written.find(parent) == std::string::npos, "the folder of the socket to stay out of the log");
+    const auto second = Server::listen(quiet, tuner, ServerOptions{.socket = folder.socket()});
+    check(!second && second.error().find(file) != std::string::npos && second.error().find(parent) == std::string::npos,
+        "the refusal to name the socket and not its folder");
+}
+
 void a_run_that_cannot_wait()
 {
     const Folder folder;
@@ -910,6 +928,7 @@ int main(int argc, char* argv[])
         {"client_that_leaves", client_that_leaves},
         {"silent_connections", silent_connections},
         {"socket_files", socket_files},
+        {"a_socket_is_named_without_its_folder", a_socket_is_named_without_its_folder},
         {"a_run_that_cannot_wait", a_run_that_cannot_wait},
         {"versions_of_the_protocol", versions_of_the_protocol},
         {"capabilities_of_the_tuner", capabilities_of_the_tuner},

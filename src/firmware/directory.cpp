@@ -48,22 +48,26 @@ std::expected<std::vector<std::uint8_t>, FirmwareError> FirmwareDirectory::read(
     std::error_code failure;
     const std::filesystem::file_status status = std::filesystem::status(file, failure);
     if (status.type() == std::filesystem::file_type::not_found) {
-        _log->write(LogLevel::debug, "no firmware file {}", file.string());
+        _log->write(LogLevel::debug, "no firmware file {}", name);
         return std::unexpected(FirmwareError::absent);
+    }
+    if (failure) {
+        _log->write(LogLevel::error, "{} cannot be examined: {}", name, failure.message());
+        return std::unexpected(FirmwareError::unusable);
     }
     const std::uintmax_t size = std::filesystem::is_regular_file(status) ? std::filesystem::file_size(file, failure) : 0;
     if (failure || size == 0 || size > largest_file) {
-        _log->write(LogLevel::error, "{} is not a usable firmware file", file.string());
+        _log->write(LogLevel::error, "{} is not a usable firmware file", name);
         return std::unexpected(FirmwareError::unusable);
     }
     std::vector<std::uint8_t> content(static_cast<std::size_t>(size));
     std::ifstream stream(file, std::ios::binary);
     stream.read(reinterpret_cast<char*>(content.data()), static_cast<std::streamsize>(content.size()));
     if (!stream || std::cmp_not_equal(stream.gcount(), content.size())) {
-        _log->write(LogLevel::error, "{} cannot be read whole", file.string());
+        _log->write(LogLevel::error, "{} cannot be read whole", name);
         return std::unexpected(FirmwareError::unusable);
     }
-    _log->write(LogLevel::info, "read {} byte(s) of firmware from {}", content.size(), file.string());
+    _log->write(LogLevel::info, "read {} byte(s) of firmware {}", content.size(), name);
     return content;
 }
 

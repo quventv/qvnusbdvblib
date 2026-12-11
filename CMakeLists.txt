@@ -89,14 +89,14 @@ if(BUILD_TESTING)
         a_second_tuner_already_attached_is_not_taken_for_a_comeback a_device_that_comes_back_unusable_ends_the_wait)
     qvn_cases(firmware qvnusbdvb_firmware_tests
         reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
-        the_loader_follows_the_log_level)
+        the_loader_follows_the_log_level the_log_names_a_file_and_never_its_folder)
     qvn_cases(server qvnusbdvb_server_tests
         openings refused_requests refused_tunes oversized_message tune_lock_and_stream no_signal_then_lock_then_loss
         tuner_that_does_not_start removal reading_that_fails measures_while_tuned ends_with_its_device
         removed_while_nothing_is_tuned only_what_the_tuner_receives
         a_supervised_server_ends_with_an_idle_device
         passing_and_lasting_status_faults slow_stream_client
-        stream_close_reasons client_that_leaves silent_connections socket_files a_run_that_cannot_wait
+        stream_close_reasons client_that_leaves silent_connections socket_files a_socket_is_named_without_its_folder a_run_that_cannot_wait
         versions_of_the_protocol capabilities_of_the_tuner capabilities_a_driver_does_not_give cable_carriers
         cable_is_for_version_three_and_a_cable_tuner quality_of_reception quality_is_not_told_to_version_two
         delivery_table_and_peer_protocol)
@@ -106,6 +106,9 @@ endif()
 if(NOT APPLE)
     message(STATUS "The drivers are built on macOS only; Linux has them in its kernel.")
     return()
+endif()
+if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "The imported kernel code builds with Clang; the C compiler is ${CMAKE_C_COMPILER_ID}. Set CC=clang.")
 endif()
 # The shim's own locking is not written for the thread sanitizer.
 if(QVN_SANITIZE STREQUAL "thread")
@@ -230,4 +233,7 @@ if(BUILD_TESTING)
     set_tests_properties(probe_usage PROPERTIES WILL_FAIL TRUE TIMEOUT 30)
     add_test(NAME probe_refuses_a_missing_firmware_folder COMMAND qvnusbdvb probe --firmware ${CMAKE_BINARY_DIR}/nowhere)
     set_tests_properties(probe_refuses_a_missing_firmware_folder PROPERTIES WILL_FAIL TRUE TIMEOUT 30)
+    add_test(NAME probe_refuses_a_firmware_path_it_cannot_search
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -DWORK=${CMAKE_BINARY_DIR}/closed_firmware -P ${CMAKE_SOURCE_DIR}/cmake/RefuseUnreadableFirmware.cmake)
+    set_tests_properties(probe_refuses_a_firmware_path_it_cannot_search PROPERTIES TIMEOUT 30)
 endif()
