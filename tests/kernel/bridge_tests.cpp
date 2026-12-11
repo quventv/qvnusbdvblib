@@ -132,6 +132,19 @@ void registers()
           "the same value through a control URB");
 }
 
+void control_urb_whose_setup_states_another_length()
+{
+    Rig rig;
+    std::array<std::uint8_t, 4> data{};
+    std::uint32_t actual = 0;
+    check(is(qvn_harness_control_urb_claiming(rig.harness, 0x42, data.data(), 1, 4, &actual), "EBADR"),
+          "a setup that states more than its buffer to be refused");
+    check(is(qvn_harness_control_urb_claiming(rig.harness, 0x42, data.data(), 4, 1, &actual), "EBADR"),
+          "a setup that states less than its buffer to be refused");
+    check(qvn_harness_control_urb(rig.harness, 0x42, data.data(), 1, &actual) == 0 && actual == 1,
+          "a control URB whose setup states its buffer to be carried");
+}
+
 void control_faults()
 {
     Rig rig;
@@ -357,6 +370,7 @@ int main(int argc, char* argv[])
 {
     return qvn::testing::run_case(argc, argv, {
         {"registers", started(registers)},
+        {"control_urb_whose_setup_states_another_length", started(control_urb_whose_setup_states_another_length)},
         {"control_faults", started(control_faults)},
         {"bulk_stream", started(bulk_stream)},
         {"isochronous_stream", started(isochronous_stream)},

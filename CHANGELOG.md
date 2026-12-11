@@ -2,6 +2,12 @@
 
 All notable changes to qvnusbdvb are documented in this file. Versions follow Semantic Versioning. The bridge protocol keeps its own version number.
 
+## [Unreleased]
+
+### Fixed
+- Refuse a control URB whose setup states another length than its buffer with `-EBADR`, as Linux does, instead of handing the transport a data stage of another size than the buffer it reads or fills.
+- Write no refusal when a completion cancels a transfer, which only asks for the cancellation and waits for nothing.
+
 ## [0.2.3] - 2026-12-11
 
 ### Fixed

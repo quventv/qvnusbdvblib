@@ -129,9 +129,16 @@ qvn_harness_control_done(struct urb *urb)
 int
 qvn_harness_control_urb(struct qvn_harness *harness, uint16_t reg, uint8_t *data, uint16_t length, uint32_t *actual)
 {
+	return (qvn_harness_control_urb_claiming(harness, reg, data, length, length, actual));
+}
+
+int
+qvn_harness_control_urb_claiming(struct qvn_harness *harness, uint16_t reg, uint8_t *data, uint16_t length,
+    uint16_t claimed, uint32_t *actual)
+{
 	struct usb_device *udev = interface_to_usbdev(harness->dev.intf);
 	uint8_t setup[8] = {
-		USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE, 0, 0, 0, reg & 0xFF, reg >> 8, length & 0xFF, length >> 8,
+		USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE, 0, 0, 0, reg & 0xFF, reg >> 8, claimed & 0xFF, claimed >> 8,
 	};
 	struct completion done;
 	struct urb *urb = usb_alloc_urb(0, GFP_KERNEL);
@@ -259,6 +266,8 @@ qvn_harness_errno(int error)
 		return ("ESHUTDOWN");
 	case ECONNRESET:
 		return ("ECONNRESET");
+	case EBADR:
+		return ("EBADR");
 	default:
 		return ("?");
 	}

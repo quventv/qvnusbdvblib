@@ -72,6 +72,10 @@ int qvn_harness_control_read_locked(struct qvn_harness *harness, uint8_t *data, 
 /** Reads with a control URB and waits for its completion. @return The URB status. */
 int qvn_harness_control_urb(struct qvn_harness *harness, uint16_t reg, uint8_t *data, uint16_t length, uint32_t *actual);
 
+/** Submits a control URB whose setup states another length than its buffer. @return What usb_submit_urb answers, or the URB status. */
+int qvn_harness_control_urb_claiming(struct qvn_harness *harness, uint16_t reg, uint8_t *data, uint16_t length,
+    uint16_t claimed, uint32_t *actual);
+
 /** Starts streaming with em28xx_alloc_urbs and em28xx_init_usb_xfer. @return Zero or a negative errno. */
 int qvn_harness_start_stream(struct qvn_harness *harness);
 

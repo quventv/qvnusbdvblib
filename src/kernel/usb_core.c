@@ -507,6 +507,9 @@ usb_submit_urb(struct urb *urb, uint16_t mem_flags)
 	case PIPE_CONTROL:
 		if (urb->setup_packet == NULL)
 			return (-EINVAL);
+		/* As Linux: the data stage is the buffer, which the transport sizes from the setup. */
+		if ((uint32_t)(urb->setup_packet[6] | (urb->setup_packet[7] << 8)) != (uint32_t)urb->transfer_buffer_length)
+			return (-EBADR);
 		request.type = QVN_USB_CONTROL;
 		memcpy(request.setup, urb->setup_packet, sizeof(request.setup));
 		break;

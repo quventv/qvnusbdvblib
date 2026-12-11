@@ -2,6 +2,7 @@
 /// @file
 /// The rules of UsbTransport, on a simulated device. One case per argument.
 
+#include "support/captured_error.hpp"
 #include "support/check.hpp"
 #include "support/simulated_transport.hpp"
 
@@ -207,6 +208,27 @@ void blocking_calls_refused_in_completion()
     check(eventually([&] { return other.completions == 1; }), "the transfer killed from a completion to end");
 }
 
+void kill_from_a_completion_writes_no_refusal()
+{
+    // Declared first: it must outlive the completion thread.
+    std::binary_semaphore done(0);
+    Counter device;
+    SimulatedTransport transport(quiet, device);
+    Read other;
+    std::array<std::uint8_t, 4> buffer{};
+    const auto transfer = std::make_shared<Transfer>();
+    const std::string written = qvn::testing::captured_error([&] {
+        check(transport.submit(transfer, bulk_read(buffer), 0ms, [&](qvn_usb_status, std::uint32_t) {
+            check(other.submit(transport) == QVN_USB_OK, "a submission to be allowed");
+            transport.kill(other.transfer);
+            done.release();
+        }) == QVN_USB_OK, "the submission");
+        check(done.try_acquire_for(2s), "the completion to return");
+        check(eventually([&] { return other.completions == 1; }), "the transfer killed from a completion to end");
+    });
+    check(written.find("refused") == std::string::npos, "a kill from a completion, which only asks, to write no refusal");
+}
+
 void kill_waits_for_the_completion()
 {
     Counter device;
@@ -398,6 +420,7 @@ int main(int argc, char* argv[])
         {"completions_on_their_own_thread", completions_on_their_own_thread},
         {"resubmission_keeps_order", resubmission_keeps_order},
         {"blocking_calls_refused_in_completion", blocking_calls_refused_in_completion},
+        {"kill_from_a_completion_writes_no_refusal", kill_from_a_completion_writes_no_refusal},
         {"kill_waits_for_the_completion", kill_waits_for_the_completion},
         {"kill_stops_a_resubmitting_transfer", kill_stops_a_resubmitting_transfer},
         {"busy_transfer", busy_transfer},

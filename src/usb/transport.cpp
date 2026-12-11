@@ -89,7 +89,8 @@ qvn_usb_status UsbTransport::submit(const std::shared_ptr<Transfer>& transfer, c
 
 void UsbTransport::kill(const std::shared_ptr<Transfer>& transfer)
 {
-    const bool may_wait = may_block("kill");
+    // On the completion thread it only asks: no refusal.
+    const bool may_wait = !on_completion_thread();
     {
         const std::lock_guard gate(_gate);
         bool under_way = false;

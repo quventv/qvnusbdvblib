@@ -81,7 +81,7 @@ endfunction()
 if(BUILD_TESTING)
     qvn_cases(transport qvnusbdvb_transport_tests
         control_round_trip short_read silent_control_times_out completions_on_their_own_thread resubmission_keeps_order
-        blocking_calls_refused_in_completion kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer
+        blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer
         endpoint_stall removal_and_return destruction_with_transfers_under_way released_inside_its_completion
         isochronous_packets many_threads libusb_refuses_an_absent_device)
     qvn_cases(bring_up qvnusbdvb_bring_up_tests
@@ -211,7 +211,7 @@ endforeach()
 if(BUILD_TESTING)
     qvn_cases(probe qvnusbdvb_tests claims_solohd claims_every_family two_drivers_claim_one_identifier ignores_strangers empty_bus silent_demodulator failing_demodulator
         unknown_demodulator demodulator_alone both_chips a_refusal_is_explained)
-    qvn_cases(bridge qvnusbdvb_bridge_tests registers control_faults bulk_stream isochronous_stream silent_stream_stops
+    qvn_cases(bridge qvnusbdvb_bridge_tests registers control_urb_whose_setup_states_another_length control_faults bulk_stream isochronous_stream silent_stream_stops
         stalled_stream_recovers control_read_under_a_lock_while_streaming removed_while_streaming
         chips_behind_a_removed_device sound_firmware damaged_firmware
         missing_firmware no_firmware_folder truncated_firmware firmware_that_is_a_folder
