@@ -12,6 +12,7 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 - Read every number of a tune request through one function that states the range it accepts, and name the limits of the socket and of the read loop, with no change to what a client is told.
 - Let the time a connection may stay silent before it loses its place be an option of the server, five seconds unless it is set.
 - Let the clock that counts the window of a repeated warning be given to the log, so that the end of a window is proved without waiting for it.
+- Write the flag of overflow on every read of the tuner, so that a caller that did not clear it no longer reads a stale value.
 
 ### Fixed
 - End `watch --json` with a refusal and a line in the log when a line of its answer cannot be written, in place of ending the process without a word.

@@ -12,6 +12,14 @@
 /* The command numbers of the frontend use a name the header keeps for programs and dvb-core. */
 typedef enum fe_status fe_status_t;
 
+/* How long closing the tuner waits for the thread of the frontend to end, in milliseconds. */
+#define QVN_FRONTEND_END_MS 5000
+/* The size of a transport packet, and how many a stop discards at a time. */
+#define QVN_PACKET_SIZE 188
+#define QVN_DISCARD_PACKETS 32
+/* The statistics one measure reads: strength, noise ratio, error blocks and all blocks. */
+#define QVN_MEASURED_STATISTICS 4
+
 /* The PID that asks a demux for every packet. */
 #define QVN_WHOLE_MULTIPLEX 0x2000
 #define QVN_FILE_FLAGS (CUSE_FFLAG_READ | CUSE_FFLAG_WRITE | CUSE_FFLAG_NONBLOCK)
@@ -115,7 +123,7 @@ qvn_tuner_close(struct qvn_tuner *tuner)
 	 * before it is done. Released now, the device could be freed under the thread, so it is waited for.
 	 * This process binds one device, so every kernel thread is that one.
 	 */
-	if (kthread_wait_all(5000) != 0)
+	if (kthread_wait_all(QVN_FRONTEND_END_MS) != 0)
 		printk(KERN_ERR "qvnusbdvb: the frontend thread did not end\n");
 	kfree(tuner);
 }
@@ -308,13 +316,13 @@ qvn_quality(struct qvn_tuner *tuner, const struct dtv_property *errors, const st
 enum qvn_dvb_result
 qvn_tuner_measures(struct qvn_tuner *tuner, struct qvn_measures *measures)
 {
-	struct dtv_property properties[4] = {
+	struct dtv_property properties[QVN_MEASURED_STATISTICS] = {
 		{ .cmd = DTV_STAT_SIGNAL_STRENGTH },
 		{ .cmd = DTV_STAT_CNR },
 		{ .cmd = DTV_STAT_ERROR_BLOCK_COUNT },
 		{ .cmd = DTV_STAT_TOTAL_BLOCK_COUNT },
 	};
-	struct dtv_properties request = { .num = 4, .props = properties };
+	struct dtv_properties request = { .num = QVN_MEASURED_STATISTICS, .props = properties };
 	int error = qvn_control(tuner->frontend, FE_GET_PROPERTY, &request);
 
 	*measures = (struct qvn_measures){ 0 };
@@ -331,6 +339,7 @@ qvn_tuner_read(struct qvn_tuner *tuner, uint8_t *data, size_t capacity, size_t *
 	ssize_t count = linux_read(tuner->dvr, QVN_FILE_FLAGS, (char *)data, capacity);
 
 	*length = 0;
+	*overflowed = false;
 	if (count >= 0) {
 		*length = count;
 		return (QVN_DVB_OK);
@@ -347,7 +356,7 @@ qvn_tuner_read(struct qvn_tuner *tuner, uint8_t *data, size_t capacity, size_t *
 void
 qvn_tuner_stop(struct qvn_tuner *tuner)
 {
-	char unread[188 * 32];
+	char unread[QVN_PACKET_SIZE * QVN_DISCARD_PACKETS];
 	ssize_t count;
 
 	/* Stopping an idle demux is not an error worth reporting. */

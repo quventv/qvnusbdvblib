@@ -144,7 +144,7 @@ enum qvn_dvb_result qvn_tuner_measures(struct qvn_tuner *tuner, struct qvn_measu
  * @param data Receives the bytes.
  * @param capacity The size of data.
  * @param length Receives the bytes read, possibly zero.
- * @param overflowed Set when the driver dropped data because it was read too slowly.
+ * @param overflowed Set to whether the driver dropped data because it was read too slowly.
  * @return Whether the read succeeded.
  */
 enum qvn_dvb_result qvn_tuner_read(struct qvn_tuner *tuner, uint8_t *data, size_t capacity, size_t *length,
