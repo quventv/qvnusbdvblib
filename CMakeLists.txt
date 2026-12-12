@@ -83,7 +83,7 @@ endfunction()
 if(BUILD_TESTING)
     qvn_cases(transport qvnusbdvb_transport_tests
         control_round_trip short_read silent_control_times_out completions_on_their_own_thread resubmission_keeps_order
-        blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal identical_warnings_are_written_five_times_a_window a_held_count_outlives_the_forgetting_of_ended_windows kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer an_alternate_setting_reaches_the_device
+        blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal identical_warnings_are_written_five_times_a_window a_held_count_outlives_the_forgetting_of_ended_windows lines_past_the_limit_of_a_window_are_counted_and_not_kept kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer an_alternate_setting_reaches_the_device
         endpoint_stall removal_and_return destruction_with_transfers_under_way released_inside_its_completion
         isochronous_packets many_threads libusb_refuses_an_absent_device)
     qvn_cases(bring_up qvnusbdvb_bring_up_tests
@@ -100,7 +100,8 @@ if(BUILD_TESTING)
         a_device_attached_before_the_watch_is_told_as_it_left_with_its_serial a_device_that_leaves_is_told_as_it_arrived
         a_device_nobody_claims_is_never_told a_device_that_leaves_without_arriving_is_not_told
         a_device_that_arrives_again_replaces_the_one_remembered two_devices_on_one_bus_are_remembered_apart
-        a_line_that_cannot_be_told_does_not_lose_the_device a_departure_that_cannot_be_told_is_told_again)
+        a_line_that_cannot_be_told_does_not_lose_the_device a_departure_that_cannot_be_told_is_told_again
+        a_wait_is_split_into_seconds_and_microseconds)
     qvn_cases(firmware qvnusbdvb_firmware_tests
         reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
         the_loader_follows_the_log_level the_log_names_a_file_and_never_its_folder)
@@ -261,7 +262,7 @@ if(BUILD_TESTING)
         demodulator_without_firmware removed_while_streaming removed_while_idle_and_released_while_streaming
         isochronous_device through_the_socket)
     qvn_cases(parent qvnusbdvb_parent_tests a_supervisor_that_ends_ends_this_process a_supervisor_already_ended_is_named_so
-        a_watch_that_cannot_be_set_is_an_error a_stopped_watch_ends_nothing)
+        a_watch_that_cannot_be_set_is_an_error a_wait_that_fails_ends_this_process a_stopped_watch_ends_nothing)
     add_test(NAME serve_without_a_device
         COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -P ${CMAKE_SOURCE_DIR}/cmake/ServeWithoutDevice.cmake)
     set_tests_properties(serve_without_a_device PROPERTIES

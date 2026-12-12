@@ -2,6 +2,7 @@
 #include "usb_bus.hpp"
 
 #include "change_watch.hpp"
+#include "wait_limit.hpp"
 
 #include <libusb.h>
 
@@ -78,9 +79,7 @@ public:
     std::expected<std::vector<UsbEvent>, std::string> poll(std::chrono::milliseconds wait)
     {
         if (wait > std::chrono::milliseconds::zero()) {
-            const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(wait);
-            timeval limit{.tv_sec = static_cast<time_t>(seconds.count()),
-                          .tv_usec = static_cast<suseconds_t>(std::chrono::microseconds(wait - seconds).count())};
+            timeval limit = WaitLimit(wait).as_timeval();
             if (const int handled = libusb_handle_events_timeout_completed(_context, &limit, nullptr);
                 handled != LIBUSB_SUCCESS && handled != LIBUSB_ERROR_INTERRUPTED) {
                 return std::unexpected(libusb_strerror(handled));

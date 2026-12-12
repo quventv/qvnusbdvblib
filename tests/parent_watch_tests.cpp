@@ -8,6 +8,7 @@
 #include "parent_watch.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <semaphore>
 #include <string>
@@ -116,6 +117,30 @@ void a_watch_that_cannot_be_set_is_an_error()
         "the watch that cannot be set to be written as an error with its cause, got " + written);
 }
 
+std::atomic<int> broken_waits = 0;
+
+// Interrupted once, then broken, as a failing kernel call.
+int interrupted_then_broken(int, const struct kevent*, int, struct kevent*, int, const struct timespec*)
+{
+    errno = broken_waits++ == 0 ? EINTR : EBADF;
+    return -1;
+}
+
+void a_wait_that_fails_ends_this_process()
+{
+    Supervisor supervisor;
+    check(supervisor.pid() > 0, "a supervisor");
+    broken_waits = 0;
+    std::binary_semaphore ended(0);
+    const std::string written = captured_error([&] {
+        const std::jthread watching = qvn::watch_parent(log_of_info, supervisor.pid(), [&] { ended.release(); }, &interrupted_then_broken);
+        check(ended.try_acquire_for(5s), "a watch that cannot wait to end this process");
+    });
+    check(broken_waits == 2, "an interrupted wait to be taken again, and a failed one not");
+    check(written.find("error: the wait for the supervising process failed, so this one ends: ") != std::string::npos,
+        "the failed wait to be written as an error with its cause, got " + written);
+}
+
 void a_stopped_watch_ends_nothing()
 {
     Supervisor supervisor;
@@ -137,6 +162,7 @@ int main(int argc, char* argv[])
         {"a_supervisor_that_ends_ends_this_process", a_supervisor_that_ends_ends_this_process},
         {"a_supervisor_already_ended_is_named_so", a_supervisor_already_ended_is_named_so},
         {"a_watch_that_cannot_be_set_is_an_error", a_watch_that_cannot_be_set_is_an_error},
+        {"a_wait_that_fails_ends_this_process", a_wait_that_fails_ends_this_process},
         {"a_stopped_watch_ends_nothing", a_stopped_watch_ends_nothing},
     });
 }

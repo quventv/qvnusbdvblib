@@ -355,7 +355,7 @@ struct Server::Session {
 /// A client socket with what it has said and what it has yet to be told.
 class Server::Connection final {
 public:
-    explicit Connection(int descriptor) noexcept : _descriptor(descriptor), _opened(Clock::now()) {}
+    Connection(int descriptor, Clock::time_point opened) noexcept : _descriptor(descriptor), _opened(opened) {}
     Connection(const Connection&) = delete;
     Connection& operator=(const Connection&) = delete;
     ~Connection() { ::close(_descriptor); }
@@ -590,7 +590,7 @@ void Server::flush_connections()
             return true;
         }
         const bool gone = !connection->flush() || connection->closing();
-        return gone || Clock::now() - connection->opened() > _options.opening_limit;
+        return gone || _options.clock() - connection->opened() > _options.opening_limit;
     });
 }
 
@@ -620,7 +620,7 @@ void Server::accept()
         ::close(descriptor);
         return;
     }
-    _opening.push_back(std::make_unique<Connection>(descriptor));
+    _opening.push_back(std::make_unique<Connection>(descriptor, _options.clock()));
 }
 
 void Server::receive(Connection& connection)
@@ -871,8 +871,8 @@ private:
         session.demodulator_answered = false;
         session.carrier.reset();
         session.failing_since.reset();
-        session.lock_deadline = Clock::now() + _server._options.lock_timeout;
-        session.next_signal = Clock::now();
+        session.lock_deadline = _server._options.clock() + _server._options.lock_timeout;
+        session.next_signal = _server._options.clock();
         _server._log.write(LogLevel::info, "tuning {} Hz", request->frequency_hz());
         succeed();
     }
@@ -896,23 +896,23 @@ bool Server::track_status_failure(const std::expected<Signal, TunerError>& signa
         _session->failing_since.reset();
     }
     else if (!_session->failing_since) {
-        _session->failing_since = Clock::now();
+        _session->failing_since = _options.clock();
         // The demodulator refuses reads while it is configured.
         _log.write(LogLevel::debug, "the tuner did not answer its status yet");
     }
     // One timeout on a busy machine is no fault.
-    return _session->failing_since && Clock::now() - *_session->failing_since >= _options.fault_grace;
+    return _session->failing_since && _options.clock() - *_session->failing_since >= _options.fault_grace;
 }
 
 void Server::follow_tuner()
 {
-    if (!_control || !_session->tuned() || Clock::now() < _session->next_signal) {
+    if (!_control || !_session->tuned() || _options.clock() < _session->next_signal) {
         return;
     }
-    _session->next_signal = Clock::now() + signal_interval;
+    _session->next_signal = _options.clock() + signal_interval;
     const State before = _session->state;
     const auto signal = _tuner.signal();
-    const bool late = Clock::now() >= _session->lock_deadline;
+    const bool late = _options.clock() >= _session->lock_deadline;
     const bool broken = track_status_failure(signal);
     if (signal) {
         _session->demodulator_answered = true;
@@ -922,7 +922,7 @@ void Server::follow_tuner()
         }
         else if (before == State::locked) {
             _session->state = State::tuning;
-            _session->lock_deadline = Clock::now() + _options.lock_timeout;
+            _session->lock_deadline = _options.clock() + _options.lock_timeout;
         }
         else if (late) {
             _session->state = State::no_signal;

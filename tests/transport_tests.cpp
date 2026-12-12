@@ -312,6 +312,22 @@ void a_held_count_outlives_the_forgetting_of_ended_windows()
           "a count older than the windows kept to be forgotten, got " + forgotten);
 }
 
+void lines_past_the_limit_of_a_window_are_counted_and_not_kept()
+{
+    const TimedLog timed;
+    const auto write = [&](std::size_t number) { timed.log.write(qvn::LogLevel::warn, "fault {}", number); };
+    const std::string burst = qvn::testing::captured_error([&] {
+        for (std::size_t number = 0; number < qvn::RepeatLimit::new_lines + 10; ++number) {
+            write(number);
+        }
+    });
+    check(count_of(burst, "warn: fault ") == qvn::RepeatLimit::new_lines, "as many distinct lines as a window lets in");
+    timed.advance(1s);
+    const std::string next = qvn::testing::captured_error([&] { write(qvn::RepeatLimit::new_lines + 100); });
+    check(next.find("warn: 10 other lines were held back past the limit of a window") != std::string::npos, "the refused lines counted, got " + next);
+    check(next.find("warn: fault " + std::to_string(qvn::RepeatLimit::new_lines + 100)) != std::string::npos, "a new window to let a new line in");
+}
+
 void kill_waits_for_the_completion()
 {
     Counter device;
@@ -517,6 +533,7 @@ int main(int argc, char* argv[])
         {"kill_from_a_completion_writes_no_refusal", kill_from_a_completion_writes_no_refusal},
         {"identical_warnings_are_written_five_times_a_window", identical_warnings_are_written_five_times_a_window},
         {"a_held_count_outlives_the_forgetting_of_ended_windows", a_held_count_outlives_the_forgetting_of_ended_windows},
+        {"lines_past_the_limit_of_a_window_are_counted_and_not_kept", lines_past_the_limit_of_a_window_are_counted_and_not_kept},
         {"kill_waits_for_the_completion", kill_waits_for_the_completion},
         {"kill_stops_a_resubmitting_transfer", kill_stops_a_resubmitting_transfer},
         {"busy_transfer", busy_transfer},

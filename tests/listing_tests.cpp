@@ -6,16 +6,19 @@
 
 #include "change_watch.hpp"
 #include "usb_listing.hpp"
+#include "wait_limit.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <chrono>
 #include <expected>
 #include <functional>
+#include <initializer_list>
 #include <optional>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -361,6 +364,16 @@ void a_departure_that_cannot_be_told_is_told_again()
     check(serials == std::vector<std::string>{"KEPT", "KEPT"}, "the device not to be forgotten before its departure is told");
 }
 
+void a_wait_is_split_into_seconds_and_microseconds()
+{
+    using namespace std::chrono_literals;
+    for (const auto& [wait, seconds, microseconds] : std::initializer_list<std::tuple<std::chrono::microseconds, long, long>>{
+             {0us, 0, 0}, {200ms, 0, 200'000}, {999'999us, 0, 999'999}, {1s, 1, 0}, {2'500ms, 2, 500'000}}) {
+        const timeval split = qvn::WaitLimit(wait).as_timeval();
+        check(split.tv_sec == seconds && split.tv_usec == microseconds, "a wait of " + std::to_string(wait.count()) + " microseconds");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[])
@@ -389,5 +402,6 @@ int main(int argc, char* argv[])
         {"two_devices_on_one_bus_are_remembered_apart", two_devices_on_one_bus_are_remembered_apart},
         {"a_line_that_cannot_be_told_does_not_lose_the_device", a_line_that_cannot_be_told_does_not_lose_the_device},
         {"a_departure_that_cannot_be_told_is_told_again", a_departure_that_cannot_be_told_is_told_again},
+        {"a_wait_is_split_into_seconds_and_microseconds", a_wait_is_split_into_seconds_and_microseconds},
     });
 }
