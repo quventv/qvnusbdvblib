@@ -58,6 +58,12 @@ std::optional<DeviceSelector> DeviceSelector::parse(std::string_view text) noexc
     return DeviceSelector(*bus, *address);
 }
 
+std::optional<UsbDevice> select_device(std::span<const UsbDevice> claimed, const DeviceSelector& selector)
+{
+    const auto found = std::ranges::find_if(claimed, [&](const UsbDevice& device) { return selector.matches(device); });
+    return found == claimed.end() ? std::nullopt : std::optional<UsbDevice>(*found);
+}
+
 bool same_place(const UsbDevice& first, const UsbDevice& second) noexcept
 {
     if (first.depth == 0 || second.depth == 0) {
@@ -72,6 +78,25 @@ std::vector<UsbDevice> at_place(std::span<const UsbDevice> devices, const UsbDev
     std::vector<UsbDevice> found;
     std::ranges::copy_if(devices, std::back_inserter(found), [&](const UsbDevice& device) { return same_place(device, place); });
     return found;
+}
+
+void DepartureLedger::operator()(UsbChange change, const UsbDevice& device)
+{
+    const std::pair place{device.bus, device.address};
+    switch (change) {
+    case UsbChange::arrived:
+        if (auto claimed = _claim(device)) {
+            _tell(change, _known.insert_or_assign(place, std::move(*claimed)).first->second);
+        }
+        return;
+    case UsbChange::left:
+        if (const auto kept = _known.find(place); kept != _known.end()) {
+            _tell(change, kept->second);
+            _known.erase(kept);
+        }
+        return;
+    }
+    std::unreachable();
 }
 
 std::string_view name_of(UsbChange change) noexcept

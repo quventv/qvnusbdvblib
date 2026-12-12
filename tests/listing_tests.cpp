@@ -8,8 +8,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <optional>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 using nlohmann::json;
@@ -39,6 +41,15 @@ void a_selector_refuses_what_is_not_a_place()
     for (const char* text : {"", "2", "2:", ":5", "2:5:1", "256:1", "1:256", "-1:2", "+1:2", " 1:2", "1: 2", "1:2 ", "a:b", "1;2", "0x1:2", "1:2e0", "1111:2"}) {
         check(!qvn::DeviceSelector::parse(text), std::string("the text '") + text + "' to name no place");
     }
+}
+
+void a_selector_picks_the_claimed_device_at_its_place()
+{
+    const std::vector<UsbDevice> claimed{solo, other_port, other_bus};
+    const auto picked = qvn::select_device(claimed, *qvn::DeviceSelector::parse("2:6"));
+    check(picked && picked->address == 6 && picked->bus == 2 && picked->depth == 2, "the device at bus 2, address 6 to be the one chosen");
+    check(!qvn::select_device(claimed, *qvn::DeviceSelector::parse("2:7")), "no device where none is attached");
+    check(!qvn::select_device({}, *qvn::DeviceSelector::parse("2:5")), "no device from an empty list");
 }
 
 void a_place_is_the_bus_and_the_ports()
@@ -114,6 +125,65 @@ void a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends()
     check(!result ? !result.error().empty() && listed == 0 : listed == 1 && departures == 0, "a list, or a reason, and no departure of a device nobody saw arrive");
 }
 
+/// What a ledger told, in order.
+using Told = std::vector<std::pair<qvn::UsbChange, ClaimedDevice>>;
+
+void a_device_that_leaves_is_told_as_it_arrived()
+{
+    Told told;
+    int asked = 0;
+    qvn::DepartureLedger ledger(
+        [&](const UsbDevice& device) -> std::optional<ClaimedDevice> {
+            ++asked;
+            return ClaimedDevice{.device = device, .driver = "em28xx", .serial = "ARRIVED"};
+        },
+        [&](qvn::UsbChange change, const ClaimedDevice& claimed) { told.emplace_back(change, claimed); });
+    ledger(qvn::UsbChange::arrived, solo);
+    ledger(qvn::UsbChange::left, solo);
+    check(told.size() == 2 && told[0].first == qvn::UsbChange::arrived && told[1].first == qvn::UsbChange::left, "an arrival and then a departure");
+    check(told[1].second.serial == "ARRIVED" && told[1].second.driver == "em28xx", "the departure to repeat what the arrival told");
+    check(asked == 1, "a departure to ask no driver");
+    ledger(qvn::UsbChange::left, solo);
+    check(told.size() == 2, "a second departure of the same device to be told no more");
+}
+
+void a_device_nobody_claims_is_never_told()
+{
+    Told told;
+    qvn::DepartureLedger ledger([](const UsbDevice&) { return std::optional<ClaimedDevice>(); },
+                                [&](qvn::UsbChange change, const ClaimedDevice& claimed) { told.emplace_back(change, claimed); });
+    ledger(qvn::UsbChange::arrived, solo);
+    ledger(qvn::UsbChange::left, solo);
+    check(told.empty(), "a device no driver claims to be told neither arriving nor leaving");
+}
+
+void a_device_that_leaves_without_arriving_is_not_told()
+{
+    Told told;
+    qvn::DepartureLedger ledger([](const UsbDevice& device) { return std::optional<ClaimedDevice>(ClaimedDevice{.device = device, .driver = "em28xx"}); },
+                                [&](qvn::UsbChange change, const ClaimedDevice& claimed) { told.emplace_back(change, claimed); });
+    ledger(qvn::UsbChange::left, solo);
+    check(told.empty(), "a departure nobody saw arrive to be left out");
+    ledger(qvn::UsbChange::arrived, solo);
+    ledger(qvn::UsbChange::left, other_port);
+    check(told.size() == 1, "a departure from another place to leave the device that arrived where it is");
+}
+
+void a_device_that_arrives_again_replaces_the_one_remembered()
+{
+    Told told;
+    int asked = 0;
+    qvn::DepartureLedger ledger(
+        [&](const UsbDevice& device) -> std::optional<ClaimedDevice> {
+            return ClaimedDevice{.device = device, .driver = "em28xx", .serial = ++asked == 1 ? "FIRST" : "SECOND"};
+        },
+        [&](qvn::UsbChange change, const ClaimedDevice& claimed) { told.emplace_back(change, claimed); });
+    ledger(qvn::UsbChange::arrived, solo);
+    ledger(qvn::UsbChange::arrived, solo);
+    ledger(qvn::UsbChange::left, solo);
+    check(told.size() == 3 && told[2].second.serial == "SECOND", "the departure to repeat the latest arrival at that place");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[])
@@ -121,6 +191,7 @@ int main(int argc, char* argv[])
     return qvn::testing::run_case(argc, argv, {
         {"a_selector_names_a_bus_and_an_address", a_selector_names_a_bus_and_an_address},
         {"a_selector_refuses_what_is_not_a_place", a_selector_refuses_what_is_not_a_place},
+        {"a_selector_picks_the_claimed_device_at_its_place", a_selector_picks_the_claimed_device_at_its_place},
         {"a_place_is_the_bus_and_the_ports", a_place_is_the_bus_and_the_ports},
         {"only_the_chosen_place_is_followed", only_the_chosen_place_is_followed},
         {"the_listing_is_one_line_of_json", the_listing_is_one_line_of_json},
@@ -128,5 +199,9 @@ int main(int argc, char* argv[])
         {"a_serial_that_is_not_text_cannot_spoil_a_line", a_serial_that_is_not_text_cannot_spoil_a_line},
         {"a_device_that_is_not_attached_has_no_serial", a_device_that_is_not_attached_has_no_serial},
         {"a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends", a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends},
+        {"a_device_that_leaves_is_told_as_it_arrived", a_device_that_leaves_is_told_as_it_arrived},
+        {"a_device_nobody_claims_is_never_told", a_device_nobody_claims_is_never_told},
+        {"a_device_that_leaves_without_arriving_is_not_told", a_device_that_leaves_without_arriving_is_not_told},
+        {"a_device_that_arrives_again_replaces_the_one_remembered", a_device_that_arrives_again_replaces_the_one_remembered},
     });
 }

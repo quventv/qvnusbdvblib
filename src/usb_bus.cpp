@@ -11,12 +11,15 @@ namespace qvn {
 namespace {
 
 /// @return The device libusb holds, as this program describes it.
-UsbDevice describe(libusb_device* device, const libusb_device_descriptor& descriptor)
+UsbDevice describe(libusb_device* device, const libusb_device_descriptor& descriptor, const Log* log)
 {
     UsbDevice described{.vendor = descriptor.idVendor, .product = descriptor.idProduct, .bus = libusb_get_bus_number(device),
                         .address = libusb_get_device_address(device)};
     const int depth = libusb_get_port_numbers(device, described.ports.data(), static_cast<int>(described.ports.size()));
     described.depth = depth > 0 ? static_cast<std::uint8_t>(depth) : std::uint8_t{0};
+    if (depth < 0 && log != nullptr) {
+        log->write(LogLevel::debug, "{:04x}:{:04x} is named by its address alone: {}", descriptor.idVendor, descriptor.idProduct, libusb_strerror(depth));
+    }
     return described;
 }
 
@@ -24,6 +27,7 @@ UsbDevice describe(libusb_device* device, const libusb_device_descriptor& descri
 struct Inbox {
     std::mutex lock;
     std::vector<std::pair<UsbChange, UsbDevice>> events;
+    const Log* log = nullptr;
 };
 
 /// Keeps a callback registered with libusb for as long as it lives.
@@ -44,8 +48,9 @@ int collect(libusb_context*, libusb_device* device, libusb_hotplug_event event, 
     libusb_device_descriptor descriptor{};
     if (libusb_get_device_descriptor(device, &descriptor) == LIBUSB_SUCCESS) {
         auto& inbox = *static_cast<Inbox*>(user);
+        auto described = describe(device, descriptor, inbox.log);
         const std::scoped_lock lock(inbox.lock);
-        inbox.events.emplace_back(event == LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED ? UsbChange::arrived : UsbChange::left, describe(device, descriptor));
+        inbox.events.emplace_back(event == LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED ? UsbChange::arrived : UsbChange::left, std::move(described));
     }
     // Zero keeps the callback registered.
     return 0;
@@ -84,7 +89,7 @@ std::expected<std::vector<UsbDevice>, std::string> UsbBus::devices() const
             _log->write(LogLevel::warn, "a device has no readable descriptor: {}", libusb_strerror(status));
             continue;
         }
-        found.push_back(describe(device, descriptor));
+        found.push_back(describe(device, descriptor, _log));
         _log->write(LogLevel::trace, "{:04x}:{:04x} on bus {} address {}", descriptor.idVendor, descriptor.idProduct,
                     found.back().bus, found.back().address);
     }
@@ -135,6 +140,7 @@ std::expected<void, std::string> UsbBus::watch(const std::stop_token& stop, cons
         return std::unexpected("this system does not report devices coming and going");
     }
     Inbox inbox;
+    inbox.log = _log;
     libusb_hotplug_callback_handle handle{};
     const int status = libusb_hotplug_register_callback(
         _context.get(), static_cast<libusb_hotplug_event>(LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED | LIBUSB_HOTPLUG_EVENT_DEVICE_LEFT),

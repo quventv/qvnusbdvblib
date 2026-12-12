@@ -849,7 +849,7 @@ void Server::handle_request(const std::string& line)
 {
     Request(*this, line).run();
 }
-bool Server::status_keeps_failing(const std::expected<Signal, TunerError>& signal)
+bool Server::track_status_failure(const std::expected<Signal, TunerError>& signal)
 {
     if (signal || signal.error() != TunerError::failed) {
         _session->failing_since.reset();
@@ -872,7 +872,7 @@ void Server::follow_tuner()
     const State before = _session->state;
     const auto signal = _tuner.signal();
     const bool late = Clock::now() >= _session->lock_deadline;
-    const bool broken = status_keeps_failing(signal);
+    const bool broken = track_status_failure(signal);
     if (signal) {
         _session->demodulator_answered = true;
         _session->carrier = *signal != Signal::none;

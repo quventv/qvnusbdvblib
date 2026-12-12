@@ -31,10 +31,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <map>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -315,8 +315,8 @@ int command_serve(const qvn::Log& log, const Options& options)
         if (!options.device) {
             return serve(log, options, bus, claimed);
         }
-        const auto chosen = std::ranges::find_if(claimed, [&](const qvn::UsbDevice& device) { return options.device->matches(device); });
-        if (chosen == claimed.end()) {
+        const auto chosen = qvn::select_device(claimed, *options.device);
+        if (!chosen) {
             log.write(qvn::LogLevel::error, "no supported tuner is attached at that bus and address");
             return 4;
         }
@@ -324,45 +324,43 @@ int command_serve(const qvn::Log& log, const Options& options)
     });
 }
 
-/// Writes one JSON line for each claimed device that arrives or leaves.
-class Departures final {
-public:
-    Departures(const qvn::Log& log, const qvn::UsbBus& bus) noexcept : _log(log), _bus(bus) {}
+/// Writes the line of one claimed device that arrived or left, and the log line that names it.
+void tell_change(const qvn::Log& log, qvn::UsbChange change, const qvn::ClaimedDevice& claimed)
+{
+    const qvn::UsbDevice& device = claimed.device;
+    log.write(qvn::LogLevel::debug, "{:04x}:{:04x} {} at bus {} address {}", device.vendor, device.product, qvn::name_of(change),
+              device.bus, device.address);
+    std::println("{}", qvn::change_line(change, claimed));
+    std::fflush(stdout);
+}
 
-    void operator()(qvn::UsbChange change, const qvn::UsbDevice& device)
-    {
-        const std::pair place{device.bus, device.address};
-        switch (change) {
-        case qvn::UsbChange::arrived:
-            if (qvn_usb_driver_for(device.vendor, device.product) != nullptr) {
-                tell(change, _known.insert_or_assign(place, claimed_by(_bus, device)).first->second);
+/// Tells the claimed devices that arrive or leave until stopped.
+/// @return Whether the watch ended well; a line that cannot be written ends it with a refusal.
+bool watch_devices(const qvn::Log& log, const qvn::UsbBus& bus, const std::stop_token& stop)
+{
+    qvn::DepartureLedger ledger(
+        [&](const qvn::UsbDevice& device) -> std::optional<qvn::ClaimedDevice> {
+            if (qvn_usb_driver_for(device.vendor, device.product) == nullptr) {
+                return std::nullopt;
             }
-            return;
-        case qvn::UsbChange::left:
-            if (const auto kept = _known.find(place); kept != _known.end()) {
-                tell(change, kept->second);
-                _known.erase(kept);
-            }
-            return;
+            return claimed_by(bus, device);
+        },
+        [&](qvn::UsbChange change, const qvn::ClaimedDevice& claimed) { tell_change(log, change, claimed); });
+    try {
+        const auto result = bus.watch(stop, std::ref(ledger), [] {
+            std::println("{}", qvn::ready_line());
+            std::fflush(stdout);
+        });
+        if (!result) {
+            log.write(qvn::LogLevel::error, "{}", result.error());
         }
-        std::unreachable();
+        return result.has_value();
     }
-
-private:
-    void tell(qvn::UsbChange change, const qvn::ClaimedDevice& claimed) const
-    {
-        const qvn::UsbDevice& device = claimed.device;
-        _log.write(qvn::LogLevel::debug, "{:04x}:{:04x} {} at bus {} address {}", device.vendor, device.product, qvn::name_of(change),
-                   device.bus, device.address);
-        std::println("{}", qvn::change_line(change, claimed));
-        std::fflush(stdout);
+    catch (const std::exception& error) {
+        log.write(qvn::LogLevel::error, "a line of the watch could not be written: {}", error.what());
+        return false;
     }
-
-    const qvn::Log& _log;
-    const qvn::UsbBus& _bus;
-    // A device that left is told as it arrived.
-    std::map<std::pair<std::uint8_t, std::uint8_t>, qvn::ClaimedDevice> _known;
-};
+}
 
 /// Tells each claimed device that arrives or leaves, one JSON line each, until the process is told to end.
 int command_watch(const qvn::Log& log, const Options& options)
@@ -379,15 +377,7 @@ int command_watch(const qvn::Log& log, const Options& options)
     std::atomic<bool> failed = false;
     log.write(qvn::LogLevel::info, "watching for devices that arrive or leave");
     const std::jthread watching([&](const std::stop_token& stop) {
-        Departures departures(log, *bus);
-        const auto result = bus->watch(stop, std::ref(departures), [] {
-            std::println("{}", qvn::ready_line());
-            std::fflush(stdout);
-        });
-        if (!result) {
-            log.write(qvn::LogLevel::error, "{}", result.error());
-            failed = true;
-        }
+        failed = !watch_devices(log, *bus, stop);
         // Wakes the waiting thread, which would otherwise wait for nothing.
         if (!stop.stop_requested()) {
             ::kill(::getpid(), SIGTERM);

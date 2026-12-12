@@ -1,12 +1,12 @@
 # Tests
 
-`ctest --test-dir build` runs 137 cases on macOS: 83 of the portable part and 54 of the part that hosts the drivers. Each case is a test of its own, named `<suite>.<case>`, with a timeout of 60 seconds, 30 for two cases of the command line and 90 for the architecture checks.
+`ctest --test-dir build` runs 142 cases on macOS: 88 of the portable part and 54 of the part that hosts the drivers. Each case is a test of its own, named `<suite>.<case>`, with a timeout of 60 seconds, 30 for two cases of the command line and 90 for the architecture checks.
 
 | Suite | Program | Cases | What it checks | Needs the drivers |
 |---|---|---|---|---|
 | `transport` | `qvnusbdvb_transport_tests` | 18 | Control and isochronous transfers on the simulated transport, one case against libusb and one of the log's limit on repeated warnings: completions on their own thread, resubmission, cancellation, stalls, removal and return, destruction with transfers under way. | no |
 | `bring_up` | `qvnusbdvb_bring_up_tests` | 4 | Waiting for a device that loads its firmware and appears again, and refusing a second tuner that was already attached. | no |
-| `listing` | `qvnusbdvb_listing_tests` | 9 | Naming a device by bus and address, the place of a device that appears again, the lines of `probe --json` and `watch --json`, a serial that is not text, a device that is not attached and a watch stopped at once. | no |
+| `listing` | `qvnusbdvb_listing_tests` | 14 | Naming a device by bus and address, the place of a device that appears again, the lines of `probe --json` and `watch --json`, a serial that is not text, a device that is not attached and a watch stopped at once, and the departures of devices that arrived. | no |
 | `firmware` | `qvnusbdvb_firmware_tests` | 6 | Reading from the firmware folder only: names that leave it, unusable files, absent files, and a log that names a file and never its folder. | no |
 | `server` | `qvnusbdvb_server_tests` | 33 | The socket server and bridge protocols 2 and 3: openings, refused requests and tunes, states and events, removal, the slow stream client, socket files and their names in the log, capabilities, DVB-C tunes and the quality of reception and the carrier. | no |
 | `architecture` | `Census.cmake`, `SilentHandlers.cmake` | 13 | Six rules over the sources, each also run over samples that must break it, and the list of handlers that catch everything. Each list only shrinks. | no |
@@ -22,8 +22,8 @@ The portable suites need only libusb and the simulated transport, so they build 
 
 | What | Why |
 |---|---|
-| The 54 cases that need the drivers (`probe`, `bridge`, `device`, `parent` and the eight CLI tests), under `QVN_SANITIZE=thread` | The thread sanitizer leaves the drivers out because the kernel shim has its own locking. A thread-sanitizer run on macOS covers the 83 portable cases. |
+| The 54 cases that need the drivers (`probe`, `bridge`, `device`, `parent` and the eight CLI tests), under `QVN_SANITIZE=thread` | The thread sanitizer leaves the drivers out because the kernel shim has its own locking. A thread-sanitizer run on macOS covers the 88 portable cases. |
 | `serve_without_a_device` | It skips itself when `probe` finds a tuner, since a machine with a tuner would serve until stopped. |
 | The 54 cases that need the drivers, on an Intel Mac | The distribution build for x86_64 is made under Rosetta, and only the 67 portable cases have been run on it for version 0.2.1. |
 | Any case with a real tuner | No suite opens one. The hardware measurements were taken by hand and are in [macos-feasibility.md](macos-feasibility.md#on-the-hardware). |
-| The macOS job of the CI | It runs only when started by hand, under the address and undefined sanitizers. The hosted job of every push is the Linux one, which runs the 83 portable cases under the thread sanitizer and under the address and undefined sanitizers, five times each until one fails. |
+| The macOS job of the CI | It runs only when started by hand, under the address and undefined sanitizers. The hosted job of every push is the Linux one, which runs the 88 portable cases under the thread sanitizer and under the address and undefined sanitizers, five times each until one fails. |

@@ -4,6 +4,13 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ## [Unreleased]
 
+### Changed
+- Leave out three checks of the undefined behaviour sanitizer only in the imported files that use `container_of`, a list macro or `rb_entry`, in place of every imported file, so that a sanitized run still checks the rest of the drivers.
+- Write a debug line when a device sits behind more ports than USB allows, and name it by its address alone, as before.
+
+### Fixed
+- End `watch --json` with a refusal and a line in the log when a line of its answer cannot be written, in place of ending the process without a word.
+
 ## [0.3.1] - 2026-12-12
 
 ### Changed

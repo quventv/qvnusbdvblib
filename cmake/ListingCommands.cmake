@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # The listing commands, with a tuner attached or not.
+# WORK holds the socket the refused commands name.
+file(MAKE_DIRECTORY "${WORK}")
 execute_process(COMMAND "${PROGRAM}" probe --json OUTPUT_VARIABLE listed RESULT_VARIABLE probed TIMEOUT 20)
 if(NOT probed EQUAL 0 AND NOT probed EQUAL 4)
     message(FATAL_ERROR "probe --json exited with ${probed}")
@@ -29,13 +31,13 @@ if(claimed GREATER 0)
 endif()
 
 # A place no device holds is refused.
-execute_process(COMMAND "${PROGRAM}" serve --socket /tmp/qvnusbdvb-none.sock --device 255:255 OUTPUT_VARIABLE said ERROR_VARIABLE said
+execute_process(COMMAND "${PROGRAM}" serve --socket ${WORK}/none.sock --device 255:255 OUTPUT_VARIABLE said ERROR_VARIABLE said
     RESULT_VARIABLE served TIMEOUT 20)
 if(NOT served EQUAL 4 OR NOT said MATCHES "no supported tuner is attached")
     message(FATAL_ERROR "serve --device 255:255 exited with ${served} and said: ${said}")
 endif()
 foreach(refused 1 1:2:3 256:1 a:b "")
-    execute_process(COMMAND "${PROGRAM}" serve --socket /tmp/qvnusbdvb-none.sock --device "${refused}" OUTPUT_QUIET ERROR_QUIET
+    execute_process(COMMAND "${PROGRAM}" serve --socket ${WORK}/none.sock --device "${refused}" OUTPUT_QUIET ERROR_QUIET
         RESULT_VARIABLE served TIMEOUT 20)
     if(NOT served EQUAL 2)
         message(FATAL_ERROR "serve --device '${refused}' exited with ${served} instead of 2")
@@ -47,7 +49,8 @@ execute_process(COMMAND "${PROGRAM}" watch OUTPUT_QUIET ERROR_QUIET RESULT_VARIA
 if(NOT watched EQUAL 2)
     message(FATAL_ERROR "watch without --json exited with ${watched} instead of 2")
 endif()
-execute_process(COMMAND sh -c "echo $$" OUTPUT_VARIABLE gone OUTPUT_STRIP_TRAILING_WHITESPACE)
+# No system numbers a process this high.
+set(gone 2147483646)
 execute_process(COMMAND "${PROGRAM}" watch --json --child ${gone} OUTPUT_VARIABLE told ERROR_VARIABLE complained RESULT_VARIABLE watched TIMEOUT 20)
 if(NOT watched EQUAL 0)
     message(FATAL_ERROR "watch --json exited with ${watched}: ${complained}")

@@ -90,10 +90,13 @@ if(BUILD_TESTING)
         a_device_that_starts_is_not_waited_for a_device_that_comes_back_is_started
         a_second_tuner_already_attached_is_not_taken_for_a_comeback a_device_that_comes_back_unusable_ends_the_wait)
     qvn_cases(listing qvnusbdvb_listing_tests
-        a_selector_names_a_bus_and_an_address a_selector_refuses_what_is_not_a_place a_place_is_the_bus_and_the_ports
+        a_selector_names_a_bus_and_an_address a_selector_refuses_what_is_not_a_place a_selector_picks_the_claimed_device_at_its_place
+        a_place_is_the_bus_and_the_ports
         only_the_chosen_place_is_followed the_listing_is_one_line_of_json a_change_is_one_line_of_json
         a_serial_that_is_not_text_cannot_spoil_a_line a_device_that_is_not_attached_has_no_serial
-        a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends)
+        a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends a_device_that_leaves_is_told_as_it_arrived
+        a_device_nobody_claims_is_never_told a_device_that_leaves_without_arriving_is_not_told
+        a_device_that_arrives_again_replaces_the_one_remembered)
     qvn_cases(firmware qvnusbdvb_firmware_tests
         reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
         the_loader_follows_the_log_level the_log_names_a_file_and_never_its_folder)
@@ -165,11 +168,23 @@ foreach(part defs file func i2c i2c_mux idr mod_param radix section struct task 
 endforeach()
 # The shim still defines class_create with its old arguments.
 set_source_files_properties(${shim_sources} PROPERTIES COMPILE_DEFINITIONS QVN_SHIM_SOURCE)
-# Linux idioms such as container_of trip these checks.
+# Linux idioms such as container_of trip these checks, so only the files that use them go without.
 set(kernel_idiom_checks)
 if(QVN_SANITIZE MATCHES "undefined")
     set(kernel_idiom_checks -fno-sanitize=null,alignment,object-size)
-    set_source_files_properties(${driver_sources} ${shim_sources} PROPERTIES COMPILE_OPTIONS "${kernel_idiom_checks}")
+    set(kernel_idiom_sources)
+    foreach(source ${driver_sources} ${shim_sources})
+        file(STRINGS ${source} uses LIMIT_COUNT 1 REGEX "container_of|list_(for_each|entry|first_entry|last_entry|next_entry|prev_entry)|hlist_|rb_entry")
+        if(uses)
+            list(APPEND kernel_idiom_sources ${source})
+        endif()
+    endforeach()
+    set_source_files_properties(${kernel_idiom_sources} PROPERTIES COMPILE_OPTIONS "${kernel_idiom_checks}")
+    list(LENGTH kernel_idiom_sources idiom_count)
+    list(LENGTH driver_sources driver_count)
+    list(LENGTH shim_sources shim_count)
+    math(EXPR imported_count "${driver_count} + ${shim_count}")
+    message(STATUS "The undefined behaviour sanitizer skips three checks in ${idiom_count} of ${imported_count} imported files, which use container_of.")
 endif()
 
 # How a file of the kernel side is compiled.
@@ -249,7 +264,7 @@ if(BUILD_TESTING)
             -DWORK=${CMAKE_BINARY_DIR}/serve_contract -P ${CMAKE_SOURCE_DIR}/cmake/ServeWithoutDeviceContract.cmake)
     set_tests_properties(serve_without_a_device_contract PROPERTIES TIMEOUT 30)
     add_test(NAME listing_commands_answer
-        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -P ${CMAKE_SOURCE_DIR}/cmake/ListingCommands.cmake)
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -DWORK=${CMAKE_BINARY_DIR}/listing_commands -P ${CMAKE_SOURCE_DIR}/cmake/ListingCommands.cmake)
     set_tests_properties(listing_commands_answer PROPERTIES PASS_REGULAR_EXPRESSION "the listing commands answer" TIMEOUT 120)
     add_test(NAME devices_lists_what_the_drivers_support COMMAND qvnusbdvb devices)
     set_tests_properties(devices_lists_what_the_drivers_support PROPERTIES PASS_REGULAR_EXPRESSION "Devices listed: [0-9]+" TIMEOUT 60)
