@@ -4,7 +4,10 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-12
+
 ### Changed
+- Write a warning when a device states a serial number that cannot be read, in the information of the bridge and in the listing, which left no trace before and showed the serial number only as null. The warning names the error of libusb and never the serial number.
 - Say in the document of the bridge how a program makes the identity of a device from the `capabilities.usb` of `info`: the vendor, the product and the serial number together, since a serial number is unique only within a model, and the bus with the ports where there is none.
 
 ## [0.3.0] - 2026-12-11
