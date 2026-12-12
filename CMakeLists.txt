@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 cmake_minimum_required(VERSION 3.31)
-project(qvnusbdvb VERSION 0.3.1 LANGUAGES C CXX)
+project(qvnusbdvb VERSION 0.3.2 LANGUAGES C CXX)
 
 set(QVN_SANITIZE "" CACHE STRING "Sanitizers for every target: address,undefined or thread")
 
@@ -83,7 +83,7 @@ endfunction()
 if(BUILD_TESTING)
     qvn_cases(transport qvnusbdvb_transport_tests
         control_round_trip short_read silent_control_times_out completions_on_their_own_thread resubmission_keeps_order
-        blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal identical_warnings_are_written_five_times_a_window kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer
+        blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal identical_warnings_are_written_five_times_a_window a_held_count_outlives_the_forgetting_of_ended_windows kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer
         endpoint_stall removal_and_return destruction_with_transfers_under_way released_inside_its_completion
         isochronous_packets many_threads libusb_refuses_an_absent_device)
     qvn_cases(bring_up qvnusbdvb_bring_up_tests
@@ -94,7 +94,10 @@ if(BUILD_TESTING)
         a_place_is_the_bus_and_the_ports
         only_the_chosen_place_is_followed the_listing_is_one_line_of_json a_change_is_one_line_of_json
         a_serial_that_is_not_text_cannot_spoil_a_line a_device_that_is_not_attached_has_no_serial
-        a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends a_device_that_leaves_is_told_as_it_arrived
+        a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends the_end_of_the_list_comes_before_the_changes_that_follow
+        a_source_that_fails_ends_the_watch_with_its_reason a_source_that_fails_later_keeps_what_it_gave_before
+        a_stop_asked_among_the_changes_does_not_lose_the_rest_of_them a_line_that_cannot_be_written_ends_the_watch_where_it_is
+        a_device_attached_before_the_watch_is_told_as_it_left_with_its_serial a_device_that_leaves_is_told_as_it_arrived
         a_device_nobody_claims_is_never_told a_device_that_leaves_without_arriving_is_not_told
         a_device_that_arrives_again_replaces_the_one_remembered two_devices_on_one_bus_are_remembered_apart
         a_line_that_cannot_be_told_does_not_lose_the_device)

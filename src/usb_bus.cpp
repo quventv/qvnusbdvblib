@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "usb_bus.hpp"
 
+#include "change_watch.hpp"
+
 #include <libusb.h>
 
+#include <chrono>
+#include <expected>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <utility>
@@ -26,21 +31,8 @@ UsbDevice describe(libusb_device* device, const libusb_device_descriptor& descri
 /// What the callback of libusb has seen and the watching loop has yet to tell.
 struct Inbox {
     std::mutex lock;
-    std::vector<std::pair<UsbChange, UsbDevice>> events;
+    std::vector<UsbEvent> events;
     const Log* log = nullptr;
-};
-
-/// Keeps a callback registered with libusb for as long as it lives.
-class Registration final {
-public:
-    Registration(libusb_context* context, libusb_hotplug_callback_handle handle) noexcept : _context(context), _handle(handle) {}
-    Registration(const Registration&) = delete;
-    Registration& operator=(const Registration&) = delete;
-    ~Registration() { libusb_hotplug_deregister_callback(_context, _handle); }
-
-private:
-    libusb_context* _context;
-    libusb_hotplug_callback_handle _handle;
 };
 
 int collect(libusb_context*, libusb_device* device, libusb_hotplug_event event, void* user)
@@ -50,11 +42,62 @@ int collect(libusb_context*, libusb_device* device, libusb_hotplug_event event, 
         auto& inbox = *static_cast<Inbox*>(user);
         auto described = describe(device, descriptor, inbox.log);
         const std::scoped_lock lock(inbox.lock);
-        inbox.events.emplace_back(event == LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED ? UsbChange::arrived : UsbChange::left, std::move(described));
+        inbox.events.push_back({event == LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED ? UsbChange::arrived : UsbChange::left, std::move(described)});
     }
     // Zero keeps the callback registered.
     return 0;
 }
+
+/// The changes libusb reports for as long as the callback stays registered.
+class LibusbChanges final {
+public:
+    /// @return The source, or the reason the callback could not be registered.
+    static std::expected<std::unique_ptr<LibusbChanges>, std::string> start(libusb_context* context, const Log* log)
+    {
+        auto source = std::unique_ptr<LibusbChanges>(new LibusbChanges(context, log));
+        const int status = libusb_hotplug_register_callback(
+            context, static_cast<libusb_hotplug_event>(LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED | LIBUSB_HOTPLUG_EVENT_DEVICE_LEFT),
+            LIBUSB_HOTPLUG_ENUMERATE, LIBUSB_HOTPLUG_MATCH_ANY, LIBUSB_HOTPLUG_MATCH_ANY, LIBUSB_HOTPLUG_MATCH_ANY, collect, &source->_inbox,
+            &source->_handle);
+        if (status != LIBUSB_SUCCESS) {
+            return std::unexpected(libusb_strerror(status));
+        }
+        source->_registered = true;
+        return source;
+    }
+
+    LibusbChanges(const LibusbChanges&) = delete;
+    LibusbChanges& operator=(const LibusbChanges&) = delete;
+    ~LibusbChanges()
+    {
+        if (_registered) {
+            libusb_hotplug_deregister_callback(_context, _handle);
+        }
+    }
+
+    std::expected<std::vector<UsbEvent>, std::string> poll(std::chrono::milliseconds wait)
+    {
+        if (wait > std::chrono::milliseconds::zero()) {
+            timeval limit{.tv_sec = 0, .tv_usec = static_cast<suseconds_t>(std::chrono::duration_cast<std::chrono::microseconds>(wait).count())};
+            if (const int handled = libusb_handle_events_timeout_completed(_context, &limit, nullptr);
+                handled != LIBUSB_SUCCESS && handled != LIBUSB_ERROR_INTERRUPTED) {
+                return std::unexpected(libusb_strerror(handled));
+            }
+        }
+        std::vector<UsbEvent> taken;
+        const std::scoped_lock lock(_inbox.lock);
+        taken.swap(_inbox.events);
+        return taken;
+    }
+
+private:
+    LibusbChanges(libusb_context* context, const Log* log) noexcept : _context(context) { _inbox.log = log; }
+
+    libusb_context* _context;
+    Inbox _inbox;
+    libusb_hotplug_callback_handle _handle{};
+    bool _registered = false;
+};
 
 }  // namespace
 
@@ -139,37 +182,11 @@ std::expected<void, std::string> UsbBus::watch(const std::stop_token& stop, cons
     if (libusb_has_capability(LIBUSB_CAP_HAS_HOTPLUG) == 0) {
         return std::unexpected("this system does not report devices coming and going");
     }
-    Inbox inbox;
-    inbox.log = _log;
-    libusb_hotplug_callback_handle handle{};
-    const int status = libusb_hotplug_register_callback(
-        _context.get(), static_cast<libusb_hotplug_event>(LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED | LIBUSB_HOTPLUG_EVENT_DEVICE_LEFT),
-        LIBUSB_HOTPLUG_ENUMERATE, LIBUSB_HOTPLUG_MATCH_ANY, LIBUSB_HOTPLUG_MATCH_ANY, LIBUSB_HOTPLUG_MATCH_ANY, collect, &inbox, &handle);
-    if (status != LIBUSB_SUCCESS) {
-        return std::unexpected(libusb_strerror(status));
+    auto changes = LibusbChanges::start(_context.get(), _log);
+    if (!changes) {
+        return std::unexpected(std::move(changes.error()));
     }
-    const Registration registration(_context.get(), handle);
-    const auto tell = [&] {
-        std::vector<std::pair<UsbChange, UsbDevice>> taken;
-        {
-            const std::scoped_lock lock(inbox.lock);
-            taken.swap(inbox.events);
-        }
-        for (const auto& [change, device] : taken) {
-            on_change(change, device);
-        }
-    };
-    tell();
-    listed();
-    while (!stop.stop_requested()) {
-        timeval wait{.tv_sec = 0, .tv_usec = 200'000};
-        if (const int handled = libusb_handle_events_timeout_completed(_context.get(), &wait, nullptr);
-            handled != LIBUSB_SUCCESS && handled != LIBUSB_ERROR_INTERRUPTED) {
-            return std::unexpected(libusb_strerror(handled));
-        }
-        tell();
-    }
-    return {};
+    return follow_changes(**changes, stop, on_change, listed);
 }
 
 }  // namespace qvn

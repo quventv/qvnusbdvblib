@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <format>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -27,9 +28,20 @@ class RepeatLimit final {
 public:
     /// The most times one line is let through in a window.
     static constexpr int repeats = 5;
+    /// How many distinct lines are kept before the ended windows are forgotten.
+    static constexpr std::size_t kept_lines = 256;
+    /// How many windows a held count outlives its own, so that a fault that comes back is still counted.
+    static constexpr int held_windows = 10;
+
+    /// Tells the time; the clock of the system unless a case sets its own.
+    using Clock = std::function<std::chrono::steady_clock::time_point()>;
 
     /// @param window How long a line is counted before it may be written again.
-    explicit RepeatLimit(std::chrono::steady_clock::duration window) noexcept : _window(window) {}
+    /// @param clock Tells the time.
+    explicit RepeatLimit(std::chrono::steady_clock::duration window, Clock clock = [] { return std::chrono::steady_clock::now(); }) :
+        _window(window), _clock(std::move(clock))
+    {
+    }
 
     /// Counts one line.
     /// @param line The whole line, its level included.
@@ -37,12 +49,12 @@ public:
     [[nodiscard]] std::optional<std::size_t> admit(const std::string& line)
     {
         const std::lock_guard lock(_lock);
-        const auto now = std::chrono::steady_clock::now();
-        // Ended windows are forgotten; a held count only after ten.
-        if (_seen.size() > 256) {
+        const auto now = _clock();
+        // Ended windows go; a held count outlives them.
+        if (_seen.size() > kept_lines) {
             std::erase_if(_seen, [&](const auto& entry) {
                 const auto age = now - entry.second.start;
-                return age >= _window * 10 || (age >= _window && entry.second.held == 0);
+                return age >= _window * held_windows || (age >= _window && entry.second.held == 0);
             });
         }
         auto [found, added] = _seen.try_emplace(line, Count{now, 0, 0});
@@ -70,6 +82,7 @@ private:
     };
 
     std::chrono::steady_clock::duration _window;
+    Clock _clock;
     std::mutex _lock;
     std::map<std::string, Count> _seen;
 };
@@ -83,6 +96,10 @@ public:
         _threshold(threshold), _limit(std::make_shared<RepeatLimit>(window))
     {
     }
+
+    /// @param threshold The lowest level written.
+    /// @param limit Counts the warnings and errors; a case gives one with its own clock.
+    Log(LogLevel threshold, std::shared_ptr<RepeatLimit> limit) noexcept : _threshold(threshold), _limit(std::move(limit)) {}
 
     /// @param name One of trace, debug, info, warn and error.
     /// @return The level of that name, or nothing when there is none.

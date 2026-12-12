@@ -17,6 +17,8 @@ public:
     static constexpr int oldest = 2;
     /// The newest version the server speaks.
     static constexpr int newest = 3;
+    /// The first version whose replies describe the tuner and the reception beyond the state.
+    static constexpr int first_detailed = 3;
 
     /// @param version A version offered by a client.
     /// @return Whether the server speaks it.
@@ -33,13 +35,13 @@ public:
     [[nodiscard]] constexpr bool knows(const DeliveryRow& row) const noexcept { return version_ >= row.first_protocol; }
 
     /// @return Whether this version tells the capabilities of the tuner in the reply to `info`.
-    [[nodiscard]] constexpr bool has_capabilities() const noexcept { return version_ >= 3; }
+    [[nodiscard]] constexpr bool has_capabilities() const noexcept { return version_ >= first_detailed; }
 
     /// @return Whether this version tells the quality of reception in the reply to `status`.
-    [[nodiscard]] constexpr bool has_quality() const noexcept { return version_ >= 3; }
+    [[nodiscard]] constexpr bool has_quality() const noexcept { return version_ >= first_detailed; }
 
     /// @return Whether this version tells in the reply to `status` whether the demodulator sees a carrier.
-    [[nodiscard]] constexpr bool has_carrier() const noexcept { return version_ >= 3; }
+    [[nodiscard]] constexpr bool has_carrier() const noexcept { return version_ >= first_detailed; }
 
 private:
     int version_;

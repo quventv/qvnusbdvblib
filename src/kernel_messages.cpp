@@ -15,6 +15,7 @@ qvn::Log& kernel_log = *new qvn::Log(qvn::LogLevel::warn);
 /// @return The level of a message from the word it opens with; a message naming none informs.
 qvn::LogLevel level_of(std::string_view line)
 {
+    // A driver error is often transient, so it warns.
     if (line.starts_with("ERR:") || line.starts_with("WARN:")) {
         return qvn::LogLevel::warn;
     }

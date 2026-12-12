@@ -231,16 +231,27 @@ void kill_from_a_completion_writes_no_refusal()
     check(written.find("refused") == std::string::npos, "a kill from a completion, which only asks, to write no refusal");
 }
 
+/// A log whose window is measured by a clock the case moves, so that no case waits for one.
+struct TimedLog {
+    std::shared_ptr<std::chrono::steady_clock::time_point> now = std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
+    qvn::Log log{qvn::LogLevel::info, std::make_shared<qvn::RepeatLimit>(1s, [clock = now] { return *clock; })};
+
+    void advance(std::chrono::milliseconds time) const { *now += time; }
+};
+
+std::size_t count_of(const std::string& written, std::string_view line)
+{
+    std::size_t found = 0;
+    for (std::size_t at = written.find(line); at != std::string::npos; at = written.find(line, at + line.size())) {
+        ++found;
+    }
+    return found;
+}
+
 void identical_warnings_are_written_five_times_a_window()
 {
-    const qvn::Log limited(qvn::LogLevel::info, 1s);
-    const auto count = [](const std::string& written, std::string_view line) {
-        std::size_t found = 0;
-        for (std::size_t at = written.find(line); at != std::string::npos; at = written.find(line, at + line.size())) {
-            ++found;
-        }
-        return found;
-    };
+    const TimedLog timed;
+    const qvn::Log& limited = timed.log;
     const std::string first = qvn::testing::captured_error([&] {
         for (int time = 0; time < 8; ++time) {
             limited.write(qvn::LogLevel::error, "the tuner answered {}", -5);
@@ -248,13 +259,53 @@ void identical_warnings_are_written_five_times_a_window()
         }
         limited.write(qvn::LogLevel::warn, "another fault");
     });
-    check(count(first, "error: the tuner answered -5") == 5, "an error to be written five times in its window");
-    check(count(first, "info: tuner state: locked") == 8, "an information to be written every time");
-    check(count(first, "warn: another fault") == 1, "another warning to have a count of its own");
-    std::this_thread::sleep_for(1100ms);
+    check(count_of(first, "error: the tuner answered -5") == 5, "an error to be written five times in its window");
+    check(count_of(first, "info: tuner state: locked") == 8, "an information to be written every time");
+    check(count_of(first, "warn: another fault") == 1, "another warning to have a count of its own");
+    timed.advance(999ms);
+    const std::string edge = qvn::testing::captured_error([&] { limited.write(qvn::LogLevel::error, "the tuner answered {}", -5); });
+    check(edge.empty(), "a window that has not ended to hold the error back, got " + edge);
+    timed.advance(1ms);
     const std::string next = qvn::testing::captured_error([&] { limited.write(qvn::LogLevel::error, "the tuner answered {}", -5); });
-    check(next.find("error: the tuner answered -5 (3 more held back in the last window)") != std::string::npos,
-          "the next window to write the error again with the count held back, got " + next);
+    check(next.find("error: the tuner answered -5 (4 more held back in the last window)") != std::string::npos,
+          "the window that ended to write the error again with the count held back, the one held at its edge included, got " + next);
+}
+
+void a_held_count_outlives_the_forgetting_of_ended_windows()
+{
+    const TimedLog timed;
+    const qvn::Log& limited = timed.log;
+    // More lines than the log keeps, each written once.
+    const auto many_lines = [&](std::string_view name) {
+        for (std::size_t line = 0; line <= qvn::RepeatLimit::kept_lines; ++line) {
+            limited.write(qvn::LogLevel::warn, "{} {}", name, line);
+        }
+    };
+    const std::string burst = qvn::testing::captured_error([&] {
+        for (int time = 0; time < 8; ++time) {
+            limited.write(qvn::LogLevel::error, "the first fault");
+            limited.write(qvn::LogLevel::error, "the second fault");
+        }
+        many_lines("a one-off fault");
+    });
+    check(count_of(burst, "the first fault") == 5 && count_of(burst, "the second fault") == 5, "five of the eight lines of each fault");
+    timed.advance(2s);
+    const std::string later = qvn::testing::captured_error([&] {
+        limited.write(qvn::LogLevel::warn, "a fault that prompts the forgetting");
+        limited.write(qvn::LogLevel::error, "the first fault");
+        limited.write(qvn::LogLevel::warn, "a one-off fault {}", 0);
+    });
+    check(later.find("the first fault (3 more held back in the last window)") != std::string::npos,
+          "the count held back to outlive the forgetting of the windows that ended, got " + later);
+    check(later.find("a one-off fault 0 (") == std::string::npos && later.find("a one-off fault 0") != std::string::npos,
+          "a line written once to come back with no count, got " + later);
+    timed.advance(qvn::RepeatLimit::held_windows * 1s);
+    const std::string forgotten = qvn::testing::captured_error([&] {
+        many_lines("a second one-off fault");
+        limited.write(qvn::LogLevel::error, "the second fault");
+    });
+    check(forgotten.find("error: the second fault") != std::string::npos && forgotten.find("held back") == std::string::npos,
+          "a count older than the windows kept to be forgotten, got " + forgotten);
 }
 
 void kill_waits_for_the_completion()
@@ -450,6 +501,7 @@ int main(int argc, char* argv[])
         {"blocking_calls_refused_in_completion", blocking_calls_refused_in_completion},
         {"kill_from_a_completion_writes_no_refusal", kill_from_a_completion_writes_no_refusal},
         {"identical_warnings_are_written_five_times_a_window", identical_warnings_are_written_five_times_a_window},
+        {"a_held_count_outlives_the_forgetting_of_ended_windows", a_held_count_outlives_the_forgetting_of_ended_windows},
         {"kill_waits_for_the_completion", kill_waits_for_the_completion},
         {"kill_stops_a_resubmitting_transfer", kill_stops_a_resubmitting_transfer},
         {"busy_transfer", busy_transfer},

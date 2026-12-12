@@ -12,6 +12,7 @@
 
 namespace {
 
+/// @return Whether a name is one folder entry: not empty, not a dot entry, and no separator.
 bool plain(std::string_view part)
 {
     return !part.empty() && part != "." && part != ".." && part.find('/') == std::string_view::npos;

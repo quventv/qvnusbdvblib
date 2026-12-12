@@ -4,10 +4,14 @@
 
 #include "support/check.hpp"
 
+#include "change_watch.hpp"
 #include "usb_listing.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
+#include <expected>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <stop_token>
@@ -109,21 +113,134 @@ void a_device_that_is_not_attached_has_no_serial()
     check(!bus->serial_of(UsbDevice{.vendor = 0x2040, .product = 0x8268, .bus = 250, .address = 250}), "no serial for a device nothing holds");
 }
 
+/// A source that answers from a script, one answer for each call, and asks for the stop once the script is spent.
+class ScriptedChanges final {
+public:
+    using Answer = std::expected<std::vector<qvn::UsbEvent>, std::string>;
+
+    ScriptedChanges(std::stop_source& stop, std::vector<Answer> script) : _stop(&stop), _script(std::move(script)) {}
+
+    Answer poll(std::chrono::milliseconds wait)
+    {
+        waits.push_back(wait);
+        if (_next >= _script.size()) {
+            _stop->request_stop();
+            return std::vector<qvn::UsbEvent>{};
+        }
+        return _script[_next++];
+    }
+
+    /// The time each call was told to wait.
+    std::vector<std::chrono::milliseconds> waits;
+
+private:
+    std::stop_source* _stop;
+    std::vector<Answer> _script;
+    std::size_t _next = 0;
+};
+
+static_assert(qvn::ChangeSource<ScriptedChanges>);
+
+using Events = std::vector<qvn::UsbEvent>;
+
+/// Writes what a watch told, as the lines of one log.
+struct Tale {
+    std::vector<std::string> lines;
+
+    void change(qvn::UsbChange change, const UsbDevice& device)
+    {
+        lines.push_back(std::string(qvn::name_of(change)) + " " + std::to_string(device.bus) + ":" + std::to_string(device.address));
+    }
+    void listed() { lines.emplace_back("listed"); }
+};
+
 void a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends()
 {
-    const qvn::Log log(qvn::LogLevel::error);
-    const auto bus = qvn::UsbBus::open(log);
-    qvn::testing::require(bus.has_value(), "libusb to start");
     std::stop_source stopped;
     stopped.request_stop();
+    ScriptedChanges source(stopped, {Events{{qvn::UsbChange::arrived, solo}, {qvn::UsbChange::arrived, other_port}}, Events{{qvn::UsbChange::left, solo}}});
+    Tale tale;
+    const auto result = qvn::follow_changes(source, stopped.get_token(), [&](auto change, const UsbDevice& device) { tale.change(change, device); }, [&] { tale.listed(); });
+    check(result.has_value(), "a watch that is stopped to end without a reason");
+    check(tale.lines == std::vector<std::string>{"arrived 2:5", "arrived 2:6", "listed"}, "the two attached devices and then the end of the list, and nothing after");
+    check(source.waits == std::vector{std::chrono::milliseconds::zero()}, "one call, which does not wait");
+}
+
+void the_end_of_the_list_comes_before_the_changes_that_follow()
+{
+    std::stop_source stopped;
+    ScriptedChanges source(stopped, {Events{{qvn::UsbChange::arrived, solo}}, Events{{qvn::UsbChange::left, solo}, {qvn::UsbChange::arrived, solo_again}}, Events{}});
+    Tale tale;
+    const auto result = qvn::follow_changes(source, stopped.get_token(), [&](auto change, const UsbDevice& device) { tale.change(change, device); }, [&] { tale.listed(); });
+    check(result.has_value(), "a watch that ends when stopped to end without a reason");
+    check(tale.lines == std::vector<std::string>{"arrived 2:5", "listed", "left 2:5", "arrived 2:9"}, "the changes in the order they happened, the end of the list among them once");
+    const std::chrono::milliseconds zero = std::chrono::milliseconds::zero();
+    check(source.waits == std::vector({zero, qvn::watch_period, qvn::watch_period, qvn::watch_period}), "the first call not to wait and every later call to wait one period");
+}
+
+void a_source_that_fails_ends_the_watch_with_its_reason()
+{
+    std::stop_source stopped;
+    ScriptedChanges source(stopped, {std::unexpected(std::string("the bus is gone"))});
+    Tale tale;
+    const auto result = qvn::follow_changes(source, stopped.get_token(), [&](auto change, const UsbDevice& device) { tale.change(change, device); }, [&] { tale.listed(); });
+    check(!result && result.error() == "the bus is gone", "the reason of the source to be the reason of the watch");
+    check(tale.lines.empty() && source.waits.size() == 1, "no end of the list when the devices attached could not be read");
+}
+
+void a_source_that_fails_later_keeps_what_it_gave_before()
+{
+    std::stop_source stopped;
+    ScriptedChanges source(stopped, {Events{{qvn::UsbChange::arrived, solo}}, Events{{qvn::UsbChange::left, solo}}, std::unexpected(std::string("the bus is gone")), Events{{qvn::UsbChange::arrived, solo}}});
+    Tale tale;
+    const auto result = qvn::follow_changes(source, stopped.get_token(), [&](auto change, const UsbDevice& device) { tale.change(change, device); }, [&] { tale.listed(); });
+    check(!result && result.error() == "the bus is gone", "the reason of the source");
+    check(tale.lines == std::vector<std::string>{"arrived 2:5", "listed", "left 2:5"}, "what came before the failure told, and nothing from after it");
+    check(source.waits.size() == 3, "no call once the source failed");
+}
+
+void a_stop_asked_among_the_changes_does_not_lose_the_rest_of_them()
+{
+    std::stop_source stopped;
+    ScriptedChanges source(stopped, {Events{}, Events{{qvn::UsbChange::left, solo}, {qvn::UsbChange::left, other_port}}, Events{{qvn::UsbChange::left, other_bus}}});
+    Tale tale;
+    const auto result = qvn::follow_changes(source, stopped.get_token(),
+        [&](auto change, const UsbDevice& device) {
+            tale.change(change, device);
+            stopped.request_stop();
+        },
+        [&] { tale.listed(); });
+    check(result.has_value(), "the stop to end the watch without a reason");
+    check(tale.lines == std::vector<std::string>{"listed", "left 2:5", "left 2:6"}, "every change of the batch under way to be told, and none of the next");
+}
+
+void a_line_that_cannot_be_written_ends_the_watch_where_it_is()
+{
+    std::stop_source stopped;
+    ScriptedChanges source(stopped, {Events{{qvn::UsbChange::arrived, solo}}, Events{{qvn::UsbChange::left, solo}}});
+    int told = 0;
     int listed = 0;
-    int departures = 0;
-    const auto result = bus->watch(
-        stopped.get_token(),
-        [&](qvn::UsbChange change, const UsbDevice&) { departures += change == qvn::UsbChange::left ? 1 : 0; },
-        [&] { check(++listed == 1, "the end of the list to be told once"); });
-    // Either the list or a reason.
-    check(!result ? !result.error().empty() && listed == 0 : listed == 1 && departures == 0, "a list, or a reason, and no departure of a device nobody saw arrive");
+    bool refused = false;
+    try {
+        const auto result = qvn::follow_changes(source, stopped.get_token(), [&](auto, const UsbDevice&) { if (++told == 1) { throw std::runtime_error("no line"); } }, [&] { ++listed; });
+        check(result.has_value(), "no result to come back from a watch that threw");
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    check(refused && told == 1 && listed == 0 && source.waits.size() == 1, "the refusal to reach the caller before the list ends or the source is asked again");
+}
+
+void a_device_attached_before_the_watch_is_told_as_it_left_with_its_serial()
+{
+    std::stop_source stopped;
+    ScriptedChanges source(stopped, {Events{{qvn::UsbChange::arrived, solo}}, Events{{qvn::UsbChange::left, solo}}, Events{}});
+    std::vector<std::pair<qvn::UsbChange, std::optional<std::string>>> told;
+    qvn::DepartureLedger ledger([](const UsbDevice& device) { return std::optional<ClaimedDevice>(ClaimedDevice{.device = device, .driver = "em28xx", .serial = "ATTACHED"}); },
+                                [&](qvn::UsbChange change, const ClaimedDevice& claimed) { told.emplace_back(change, claimed.serial); });
+    const auto result = qvn::follow_changes(source, stopped.get_token(), std::ref(ledger), [] {});
+    check(result.has_value(), "the watch to end when stopped");
+    check(told.size() == 2 && told[0].first == qvn::UsbChange::arrived && told[1].first == qvn::UsbChange::left && told[1].second == "ATTACHED",
+          "the departure of a device attached before the watch to carry the serial it arrived with");
 }
 
 /// What a ledger told, in order.
@@ -238,6 +355,12 @@ int main(int argc, char* argv[])
         {"a_serial_that_is_not_text_cannot_spoil_a_line", a_serial_that_is_not_text_cannot_spoil_a_line},
         {"a_device_that_is_not_attached_has_no_serial", a_device_that_is_not_attached_has_no_serial},
         {"a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends", a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends},
+        {"the_end_of_the_list_comes_before_the_changes_that_follow", the_end_of_the_list_comes_before_the_changes_that_follow},
+        {"a_source_that_fails_ends_the_watch_with_its_reason", a_source_that_fails_ends_the_watch_with_its_reason},
+        {"a_source_that_fails_later_keeps_what_it_gave_before", a_source_that_fails_later_keeps_what_it_gave_before},
+        {"a_stop_asked_among_the_changes_does_not_lose_the_rest_of_them", a_stop_asked_among_the_changes_does_not_lose_the_rest_of_them},
+        {"a_line_that_cannot_be_written_ends_the_watch_where_it_is", a_line_that_cannot_be_written_ends_the_watch_where_it_is},
+        {"a_device_attached_before_the_watch_is_told_as_it_left_with_its_serial", a_device_attached_before_the_watch_is_told_as_it_left_with_its_serial},
         {"a_device_that_leaves_is_told_as_it_arrived", a_device_that_leaves_is_told_as_it_arrived},
         {"a_device_nobody_claims_is_never_told", a_device_nobody_claims_is_never_told},
         {"a_device_that_leaves_without_arriving_is_not_told", a_device_that_leaves_without_arriving_is_not_told},

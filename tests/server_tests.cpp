@@ -175,9 +175,11 @@ struct Running {
     std::jthread thread;
 
     explicit Running(std::chrono::milliseconds lock_timeout = 5s, std::size_t backlog = 4U * 1024U * 1024U,
-                     std::chrono::milliseconds fault_grace = 2s, const qvn::Log& log = quiet)
+                     std::chrono::milliseconds fault_grace = 2s, const qvn::Log& log = quiet, std::chrono::milliseconds opening_limit = 5s)
     {
-        auto listening = Server::listen(log, tuner, ServerOptions{folder.socket(), lock_timeout, backlog, fault_grace});
+        auto listening = Server::listen(log, tuner,
+                                        ServerOptions{.socket = folder.socket(), .lock_timeout = lock_timeout, .stream_backlog = backlog,
+                                                      .fault_grace = fault_grace, .opening_limit = opening_limit});
         require(listening.has_value(), "the server to listen");
         server = std::move(*listening);
         thread = std::jthread([this](const std::stop_token& stop) { server->run(stop); });
@@ -584,7 +586,7 @@ void client_that_leaves()
 
 void silent_connections()
 {
-    Running running;
+    Running running(5s, 4U * 1024U * 1024U, 2s, quiet, 1s);
     std::vector<std::unique_ptr<BridgeClient>> silent;
     for (int index = 0; index < 4; ++index) {
         silent.push_back(std::make_unique<BridgeClient>(running.folder.socket()));

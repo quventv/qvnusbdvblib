@@ -8,6 +8,7 @@
 namespace qvn {
 namespace {
 
+/// @return The delivery system as the C interface of the drivers names it.
 qvn_delivery delivery_of(bridge::Delivery delivery) noexcept
 {
     switch (delivery) {
@@ -18,6 +19,7 @@ qvn_delivery delivery_of(bridge::Delivery delivery) noexcept
     std::unreachable();
 }
 
+/// @return The reason the bridge gives for a result of the drivers; an unknown result is a failure.
 bridge::TunerError error_of(qvn_dvb_result result) noexcept
 {
     switch (result) {

@@ -12,6 +12,9 @@
 namespace qvn {
 namespace {
 
+/// How long the event thread waits for libusb before it looks at the request to stop.
+constexpr suseconds_t events_wait_us = 100'000;
+
 /// @return How a libusb transfer ended, in the terms of the transport.
 qvn_usb_status status_of_transfer(libusb_transfer_status status) noexcept
 {
@@ -135,7 +138,7 @@ LibusbTransport::LibusbTransport(const Log& log, libusb_context* context, libusb
     _claimed(std::move(claimed)),
     _events([context](const std::stop_token& stop) {
         while (!stop.stop_requested()) {
-            timeval wait{.tv_sec = 0, .tv_usec = 100'000};
+            timeval wait{.tv_sec = 0, .tv_usec = events_wait_us};
             libusb_handle_events_timeout_completed(context, &wait, nullptr);
         }
     })

@@ -8,6 +8,13 @@
 
 #include <sys/event.h>
 
+namespace {
+
+/// How long the watch waits for the supervisor to end before it looks at the request to stop.
+constexpr timespec watch_patience{.tv_sec = 0, .tv_nsec = 200'000'000};
+
+}  // namespace
+
 std::jthread qvn::watch_parent(const Log& log, pid_t parent, std::function<void()> end)
 {
     if (parent == 0) {
@@ -29,10 +36,9 @@ std::jthread qvn::watch_parent(const Log& log, pid_t parent, std::function<void(
                     std::system_category().message(error));
             }
         }
-        const timespec patience{.tv_sec = 0, .tv_nsec = 200'000'000};
         while (!ended && !stop.stop_requested()) {
             struct kevent event{};
-            ended = ::kevent(queue, nullptr, 0, &event, 1, &patience) > 0;
+            ended = ::kevent(queue, nullptr, 0, &event, 1, &watch_patience) > 0;
         }
         if (queue >= 0) {
             ::close(queue);

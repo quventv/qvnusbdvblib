@@ -70,6 +70,7 @@ private:
 
     std::variant<TerrestrialTune, CableTune> form_;
 };
+
 /// What the demodulator receives.
 enum class Signal { none, carrier, locked };
 
@@ -110,6 +111,7 @@ struct Capabilities {
     /// Whether the frontend detects the error correction itself.
     std::optional<bool> fec_auto = std::nullopt;
 };
+
 /// Why a tuner could not do what was asked.
 enum class TunerError {
     /// The demodulator has not started, so there is nothing to report yet.

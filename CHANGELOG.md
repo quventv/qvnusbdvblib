@@ -2,11 +2,16 @@
 
 All notable changes to qvnusbdvb are documented in this file. Versions follow Semantic Versioning. The bridge protocol keeps its own version number.
 
-## [Unreleased]
+## [0.3.2] - 2026-12-12
 
 ### Changed
 - Leave out three checks of the undefined behaviour sanitizer only in the imported files that use `container_of`, a list macro or `rb_entry`, in place of every imported file, so that a sanitized run still checks the rest of the drivers.
 - Write a debug line when a device sits behind more ports than USB allows, and name it by its address alone, as before.
+- Follow the devices that arrive and leave through a source the watch is given, so that the order of its lines, the end of its list and its end after a failure are proved without a device attached.
+- Name the statuses the program ends with and the waits of its loops in one place, and end a served process and a watch by the same code, so that both stop alike.
+- Read every number of a tune request through one function that states the range it accepts, and name the limits of the socket and of the read loop, with no change to what a client is told.
+- Let the time a connection may stay silent before it loses its place be an option of the server, five seconds unless it is set.
+- Let the clock that counts the window of a repeated warning be given to the log, so that the end of a window is proved without waiting for it.
 
 ### Fixed
 - End `watch --json` with a refusal and a line in the log when a line of its answer cannot be written, in place of ending the process without a word.

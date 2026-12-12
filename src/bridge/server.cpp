@@ -6,12 +6,18 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <fcntl.h>
 #include <filesystem>
+#include <expected>
 #include <format>
+#include <memory>
 #include <optional>
 #include <poll.h>
+#include <span>
+#include <string>
 #include <string_view>
 #include <sys/file.h>
 #include <sys/socket.h>
@@ -20,6 +26,7 @@
 #include <system_error>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 namespace qvn::bridge {
 namespace {
@@ -27,11 +34,23 @@ namespace {
 using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
-// A silent client loses its opening place.
-constexpr auto opening_limit = std::chrono::seconds(5);
 constexpr std::size_t opening_places = 4;
 constexpr std::size_t control_backlog = 64U * 1024U;
 constexpr auto signal_interval = std::chrono::milliseconds(50);
+// A tuned tuner is drained often, an idle one rarely.
+constexpr int tuned_wait_ms = 2;
+constexpr int idle_wait_ms = 20;
+// Bounded, so a fast multiplex cannot starve connections.
+constexpr int reads_per_turn = 32;
+// About 64 KiB at most for each read.
+constexpr std::size_t packets_per_read = 348;
+constexpr int accept_backlog = 8;
+constexpr int send_buffer_bytes = 256 * 1024;
+constexpr std::size_t read_chunk = 4096;
+// Files and sockets are made for their owner alone.
+constexpr mode_t owner_only_umask = 0177;
+constexpr mode_t owner_only_file = 0600;
+constexpr std::uint64_t highest_plp = 255;
 
 constexpr std::uint32_t lowest_frequency = 42'000'000;
 constexpr std::uint32_t highest_frequency = 1'002'000'000;
@@ -103,6 +122,7 @@ void describe(Json& message, const Tuner& tuner)
         {"frequency_hz", range_of(capabilities.frequency_hz)}, {"symbol_rate", range_of(capabilities.symbol_rate)},
         {"multiple_plp", flag_of(capabilities.multiple_plp)}, {"fec_auto", flag_of(capabilities.fec_auto)}};
 }
+
 /// @return The system's description of the last failure.
 std::string last_error()
 {
@@ -142,15 +162,25 @@ private:
     int _descriptor;
 };
 
+/// @return The unsigned number a message holds in a field, or nothing when the field is absent, is not one, or lies outside the range.
+std::optional<std::uint64_t> number_in(const Json& message, const std::string& field, std::uint64_t lowest, std::uint64_t highest)
+{
+    const auto found = message.find(field);
+    if (found == message.end() || !found->is_number_unsigned()) {
+        return std::nullopt;
+    }
+    const auto value = found->get<std::uint64_t>();
+    return value < lowest || value > highest ? std::nullopt : std::optional(value);
+}
+
 /// @return The frequency a message names, or the name of the field if it is wrong.
 std::expected<std::uint32_t, std::string> frequency_of(const Json& message)
 {
-    const auto frequency = message.find("frequency_hz");
-    if (frequency == message.end() || !frequency->is_number_unsigned() || frequency->get<std::uint64_t>() < lowest_frequency
-        || frequency->get<std::uint64_t>() > highest_frequency) {
+    const auto frequency = number_in(message, "frequency_hz", lowest_frequency, highest_frequency);
+    if (!frequency) {
         return std::unexpected("frequency_hz");
     }
-    return frequency->get<std::uint32_t>();
+    return static_cast<std::uint32_t>(*frequency);
 }
 
 /// @return A terrestrial tune from a message, or the name of the field that is wrong.
@@ -159,17 +189,18 @@ std::expected<TuneRequest, std::string> terrestrial_request(const Json& message,
     if (message.contains("symbol_rate")) {
         return std::unexpected("symbol_rate");
     }
-    const auto bandwidth = message.find("bandwidth_hz");
-    if (bandwidth == message.end() || !bandwidth->is_number_unsigned() || !std::ranges::contains(bandwidths, bandwidth->get<std::uint64_t>())) {
+    const auto bandwidth = number_in(message, "bandwidth_hz", bandwidths.front(), bandwidths.back());
+    if (!bandwidth || !std::ranges::contains(bandwidths, *bandwidth)) {
         return std::unexpected("bandwidth_hz");
     }
-    TerrestrialTune tune{.delivery = row.delivery, .frequency_hz = frequency, .bandwidth_hz = bandwidth->get<std::uint32_t>(), .plp = std::nullopt};
-    if (const auto plp = message.find("plp"); plp != message.end()) {
+    TerrestrialTune tune{.delivery = row.delivery, .frequency_hz = frequency, .bandwidth_hz = static_cast<std::uint32_t>(*bandwidth), .plp = std::nullopt};
+    if (message.contains("plp")) {
         // A pipe named for a system without pipes is refused.
-        if (!row.pipes || !plp->is_number_unsigned() || plp->get<std::uint64_t>() > 255) {
+        const auto plp = number_in(message, "plp", 0, highest_plp);
+        if (!row.pipes || !plp) {
             return std::unexpected("plp");
         }
-        tune.plp = plp->get<std::uint8_t>();
+        tune.plp = static_cast<std::uint8_t>(*plp);
     }
     return TuneRequest(tune);
 }
@@ -180,16 +211,15 @@ std::expected<TuneRequest, std::string> cable_request(const Json& message, std::
     if (message.contains("bandwidth_hz")) {
         return std::unexpected("bandwidth_hz");
     }
-    const auto rate = message.find("symbol_rate");
-    if (rate == message.end() || !rate->is_number_unsigned() || rate->get<std::uint64_t>() < lowest_symbol_rate
-        || rate->get<std::uint64_t>() > highest_symbol_rate) {
+    const auto rate = number_in(message, "symbol_rate", lowest_symbol_rate, highest_symbol_rate);
+    if (!rate) {
         return std::unexpected("symbol_rate");
     }
     // A cable tune has no pipe to carry one.
     if (message.contains("plp")) {
         return std::unexpected("plp");
     }
-    return TuneRequest(CableTune{.frequency_hz = frequency, .symbol_rate = rate->get<std::uint32_t>()});
+    return TuneRequest(CableTune{.frequency_hz = frequency, .symbol_rate = static_cast<std::uint32_t>(*rate)});
 }
 
 /// @return A tune request from a message, or the name of the field that is wrong.
@@ -220,6 +250,7 @@ std::expected<TuneRequest, std::string> tune_request(const Json& message, PeerPr
     }
     std::unreachable();
 }
+
 /// @return The address of a path, or why the path cannot be one.
 std::expected<sockaddr_un, std::string> address_of(const std::string& path)
 {
@@ -237,7 +268,7 @@ std::expected<Held, std::string> take_lock(const std::string& path)
 {
     // The file stays: two servers must lock one file.
     const std::string lock_path = path + ".lock";
-    Held lock(::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
+    Held lock(::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, owner_only_file));
     if (lock.get() < 0) {
         return std::unexpected("cannot listen on " + file_name_of(path) + ": " + last_error());
     }
@@ -285,11 +316,11 @@ std::expected<int, std::string> bind_listener(const std::string& path, const soc
         return std::unexpected("socket: " + last_error());
     }
     // Created for its owner alone, never open to others.
-    const mode_t previous = ::umask(0177);
+    const mode_t previous = ::umask(owner_only_umask);
     const bool bound = ::bind(listener, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
     const std::string failure = bound ? std::string() : last_error();
     ::umask(previous);
-    if (!bound || ::listen(listener, 8) != 0 || !set_non_blocking(listener)) {
+    if (!bound || ::listen(listener, accept_backlog) != 0 || !set_non_blocking(listener)) {
         const std::string reason = bound ? last_error() : failure;
         ::close(listener);
         if (bound) {
@@ -299,6 +330,7 @@ std::expected<int, std::string> bind_listener(const std::string& path, const soc
     }
     return listener;
 }
+
 }  // namespace
 
 /// What the one client is doing with the tuner.
@@ -339,7 +371,7 @@ public:
     /// Reads what has arrived. @return False when the client has gone.
     [[nodiscard]] bool fill()
     {
-        std::array<char, 4096> buffer;
+        std::array<char, read_chunk> buffer;
         const ssize_t count = ::recv(_descriptor, buffer.data(), buffer.size(), 0);
         if (count > 0) {
             _inbound.append(buffer.data(), static_cast<std::size_t>(count));
@@ -435,6 +467,7 @@ std::expected<std::unique_ptr<Server>, std::string> Server::listen(const Log& lo
     log.write(LogLevel::info, "listening on {}", file_name_of(path));
     return std::unique_ptr<Server>(new Server(log, tuner, std::move(options), *listener, lock->take()));
 }
+
 Server::Server(const Log& log, Tuner& tuner, ServerOptions options, int listener, int lock) :
     _log(log),
     _tuner(tuner),
@@ -494,8 +527,7 @@ std::vector<pollfd> Server::watched() const
 
 bool Server::wait_for(std::vector<pollfd>& watched)
 {
-    // A tuned tuner is drained often; an idle one rarely.
-    const int wait = _session->tuned() ? 2 : 20;
+    const int wait = _session->tuned() ? tuned_wait_ms : idle_wait_ms;
     if (::poll(watched.data(), static_cast<nfds_t>(watched.size()), wait) < 0 && errno != EINTR) {
         _log.write(LogLevel::error, "poll: {}", last_error());
         return false;
@@ -553,14 +585,15 @@ void Server::flush_connections()
     if (_stream && !_stream->flush()) {
         drop_stream(StreamEnd::client_left);
     }
-    std::erase_if(_opening, [](const std::unique_ptr<Connection>& connection) {
+    std::erase_if(_opening, [this](const std::unique_ptr<Connection>& connection) {
         if (!connection) {
             return true;
         }
         const bool gone = !connection->flush() || connection->closing();
-        return gone || Clock::now() - connection->opened() > opening_limit;
+        return gone || Clock::now() - connection->opened() > _options.opening_limit;
     });
 }
+
 void Server::accept()
 {
     const int descriptor = ::accept(_listener, nullptr, nullptr);
@@ -573,7 +606,7 @@ void Server::accept()
     ::setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 #endif
     // The socket default holds few packets; a multiplex needs more.
-    const int send_buffer = 256 * 1024;
+    const int send_buffer = send_buffer_bytes;
     if (::setsockopt(descriptor, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer)) != 0) {
         _log.write(LogLevel::debug, "the send buffer keeps its size: {}", last_error());
     }
@@ -751,15 +784,18 @@ public:
 private:
     using Handler = void (Request::*)();
 
+    /// Answers that the request was refused, and why.
     void answer(const char* error)
     {
-        if (error != nullptr) {
-            _server._log.write(LogLevel::debug, "a request was refused: {}", error);
-            _reply["error"] = error;
-        }
-        else {
-            _reply["ok"] = true;
-        }
+        _server._log.write(LogLevel::debug, "a request was refused: {}", error);
+        _reply["error"] = error;
+        _server._control->send(_reply);
+    }
+
+    /// Answers that the request was carried out.
+    void succeed()
+    {
+        _reply["ok"] = true;
         _server._control->send(_reply);
     }
 
@@ -770,7 +806,7 @@ private:
             describe(_reply, _server._tuner);
         }
         _reply["state"] = name_of(_server._session->state);
-        answer(nullptr);
+        succeed();
     }
 
     void status()
@@ -795,7 +831,7 @@ private:
                 _reply["carrier"] = *session.carrier;
             }
         }
-        answer(nullptr);
+        succeed();
     }
 
     void stop()
@@ -807,7 +843,7 @@ private:
         if (session.state != State::removed) {
             session.state = State::idle;
         }
-        answer(nullptr);
+        succeed();
     }
 
     void tune()
@@ -834,7 +870,7 @@ private:
         session.lock_deadline = Clock::now() + _server._options.lock_timeout;
         session.next_signal = Clock::now();
         _server._log.write(LogLevel::info, "tuning {} Hz", request->frequency_hz());
-        answer(nullptr);
+        succeed();
     }
 
     static constexpr std::array<std::pair<std::string_view, Handler>, 4> commands{{
@@ -849,6 +885,7 @@ void Server::handle_request(const std::string& line)
 {
     Request(*this, line).run();
 }
+
 bool Server::track_status_failure(const std::expected<Signal, TunerError>& signal)
 {
     if (signal || signal.error() != TunerError::failed) {
@@ -918,9 +955,8 @@ void Server::pass_stream()
     if (!_session->tuned()) {
         return;
     }
-    std::array<std::uint8_t, transport_packet_size * 348> buffer;
-    // Bounded, so a fast multiplex cannot starve the connections.
-    for (int round = 0; round < 32; ++round) {
+    std::array<std::uint8_t, transport_packet_size * packets_per_read> buffer;
+    for (int round = 0; round < reads_per_turn; ++round) {
         const auto data = _tuner.read(buffer);
         if (!data) {
             // A starting demodulator has nothing yet; others end the session.

@@ -7,7 +7,9 @@
 #include "usb_bus.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <functional>
+#include <ranges>
 #include <span>
 #include <type_traits>
 #include <vector>
@@ -24,7 +26,8 @@ inline constexpr int comeback_pauses = 20;
 /// @param claimed Lists the claimed devices again.
 /// @param pause Waits between two listings.
 /// @return What starting answered: of the device that came back, or else of the first.
-template <class Open, class Claimed, class Pause>
+template <std::invocable<const UsbDevice&> Open, std::invocable Claimed, std::invocable Pause>
+    requires std::ranges::input_range<std::invoke_result_t<Claimed&>>
 std::invoke_result_t<Open&, const UsbDevice&> open_or_follow(std::span<const UsbDevice> attached, Open open, Claimed claimed, Pause pause)
 {
     auto first = std::invoke(open, attached.front());

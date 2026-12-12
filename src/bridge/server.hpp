@@ -37,6 +37,8 @@ struct ServerOptions {
     std::chrono::milliseconds fault_grace{2'000};
     /// Whether serving ends once the device is gone and its client has been told, for a supervisor to start again.
     bool ends_with_device = false;
+    /// How long a connection may stay silent before it loses its place among those that have yet to say who they are.
+    std::chrono::milliseconds opening_limit{5'000};
 };
 
 /// Serves one tuner on a Unix domain socket.

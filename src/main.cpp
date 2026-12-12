@@ -31,24 +31,40 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <chrono>
+#include <concepts>
 #include <csignal>
 #include <cstdio>
 #include <exception>
+#include <expected>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <print>
-#include <system_error>
-#include <utility>
 #include <span>
+#include <string>
 #include <string_view>
-#include <charconv>
+#include <system_error>
 #include <thread>
-#include <unistd.h>
+#include <utility>
 #include <vector>
 
+#include <unistd.h>
+
 namespace {
+
+/// The statuses the program ends with.
+namespace status {
+inline constexpr int ok = 0;
+inline constexpr int failed = 2;
+inline constexpr int no_device = 4;
+inline constexpr int unusable_device = 5;
+}  // namespace status
+
+/// How long a device that is starting again is given between two looks at the bus.
+inline constexpr std::chrono::milliseconds comeback_pause{250};
 
 struct Command;
 
@@ -160,6 +176,7 @@ std::optional<Options> parse(std::span<char* const> arguments)
     }
     return options;
 }
+
 /// A device in use: the tuner is released before the transport it speaks through.
 struct Opened {
     std::unique_ptr<qvn::LibusbTransport> transport;
@@ -204,7 +221,49 @@ int list_supported()
         ++count;
     }
     std::println("Devices listed: {}", count);
-    return 0;
+    return status::ok;
+}
+
+/// @return The signals that end the program.
+sigset_t ending_signals()
+{
+    sigset_t ending;
+    sigemptyset(&ending);
+    sigaddset(&ending, SIGINT);
+    sigaddset(&ending, SIGTERM);
+    return ending;
+}
+
+/// Ends the process as a signal would, which wakes the thread that waits for one.
+void end_process()
+{
+    ::kill(::getpid(), SIGTERM);
+}
+
+/// Runs work on its own thread and waits until the process is told to end, by a signal, by the supervisor or by the work itself.
+/// @param log Where the stop is written.
+/// @param parent The supervisor, or zero for none.
+/// @param work Takes the request to stop and answers whether it ended well; it ends the process itself when it ends unasked.
+/// @param started Called once the work and the supervision are running.
+/// @return The status of the process.
+template <std::predicate<const std::stop_token&> Work, std::invocable Started>
+int run_until_ended(const qvn::Log& log, pid_t parent, Work&& work, Started&& started)
+{
+    const sigset_t ending = ending_signals();
+    std::atomic<bool> ended_well = true;
+    const std::jthread working([&](const std::stop_token& stop) {
+        ended_well = work(stop);
+        // Wakes the waiting thread, which would otherwise wait for nothing.
+        if (!stop.stop_requested()) {
+            end_process();
+        }
+    });
+    const std::jthread supervising = qvn::watch_parent(log, parent, end_process);
+    started();
+    int received = 0;
+    sigwait(&ending, &received);
+    log.write(qvn::LogLevel::info, "stopping on signal {}", received);
+    return ended_well ? status::ok : status::failed;
 }
 
 /// Binds a claimed device and serves it until the process is told to end.
@@ -222,36 +281,23 @@ int serve(const qvn::Log& log, const Options& options, const qvn::UsbBus& bus, s
             // A chosen device is followed where it sat.
             return options.device ? qvn::at_place(listed, claimed.front()) : listed;
         },
-        [] { std::this_thread::sleep_for(std::chrono::milliseconds(250)); });
+        [] { std::this_thread::sleep_for(comeback_pause); });
     if (!opened) {
         log.write(qvn::LogLevel::error, "{}", opened.error());
-        return 5;
+        return status::unusable_device;
     }
     auto server = qvn::bridge::Server::listen(log, *opened->tuner, {.socket = options.socket, .ends_with_device = options.parent != 0});
     if (!server) {
         log.write(qvn::LogLevel::error, "{}", server.error());
-        return 2;
+        return status::failed;
     }
-    sigset_t ending;
-    sigemptyset(&ending);
-    sigaddset(&ending, SIGINT);
-    sigaddset(&ending, SIGTERM);
-    std::atomic<bool> failed = false;
-    const std::jthread serving([&](const std::stop_token& stop) {
-        failed = !(*server)->run(stop);
-        // Wakes the waiting thread, which would otherwise wait for nothing.
-        if (!stop.stop_requested()) {
-            ::kill(::getpid(), SIGTERM);
-        }
-    });
-    const std::jthread watching = qvn::watch_parent(log, options.parent, [] { ::kill(::getpid(), SIGTERM); });
-    std::println("serving {} on {}", opened->tuner->name(), options.socket.string());
-    // The starter waits for this line; flush it.
-    std::fflush(stdout);
-    int received = 0;
-    sigwait(&ending, &received);
-    log.write(qvn::LogLevel::info, "stopping on signal {}", received);
-    return failed ? 2 : 0;
+    return run_until_ended(
+        log, options.parent, [&](const std::stop_token& stop) { return (*server)->run(stop); },
+        [&] {
+            std::println("serving {} on {}", opened->tuner->name(), options.socket.string());
+            // The starter waits for this line; flush it.
+            std::fflush(stdout);
+        });
 }
 
 /// Opens the bus and lists its devices, then runs what the command does with them.
@@ -264,12 +310,12 @@ int with_attached_devices(const qvn::Log& log, Then&& then)
     const auto bus = qvn::UsbBus::open(log);
     if (!bus) {
         log.write(qvn::LogLevel::error, "libusb did not start: {}", bus.error());
-        return 2;
+        return status::failed;
     }
     const auto devices = bus->devices();
     if (!devices) {
         log.write(qvn::LogLevel::error, "the USB devices cannot be listed: {}", devices.error());
-        return 2;
+        return status::failed;
     }
     return then(*bus, std::span<const qvn::UsbDevice>(*devices), claimed_devices(log, *devices));
 }
@@ -279,10 +325,14 @@ int command_devices(const qvn::Log&, const Options&)
     return list_supported();
 }
 
-/// @return A claimed device with what is told of it beyond its identifiers.
-qvn::ClaimedDevice claimed_by(const qvn::UsbBus& bus, const qvn::UsbDevice& device)
+/// @return The device with what is told of it beyond its identifiers, or nothing when no hosted driver claims it.
+std::optional<qvn::ClaimedDevice> claimed_by(const qvn::UsbBus& bus, const qvn::UsbDevice& device)
 {
-    return {.device = device, .driver = qvn_usb_driver_for(device.vendor, device.product), .serial = bus.serial_of(device)};
+    const char* driver = qvn_usb_driver_for(device.vendor, device.product);
+    if (driver == nullptr) {
+        return std::nullopt;
+    }
+    return qvn::ClaimedDevice{.device = device, .driver = driver, .serial = bus.serial_of(device)};
 }
 
 int command_probe(const qvn::Log& log, const Options& options)
@@ -291,17 +341,19 @@ int command_probe(const qvn::Log& log, const Options& options)
         if (options.json) {
             std::vector<qvn::ClaimedDevice> listed;
             for (const qvn::UsbDevice& device : claimed) {
-                listed.push_back(claimed_by(bus, device));
+                if (auto described = claimed_by(bus, device)) {
+                    listed.push_back(std::move(*described));
+                }
             }
             std::println("{}", qvn::listing_line(devices.size(), listed));
-            return claimed.empty() ? 4 : 0;
+            return claimed.empty() ? status::no_device : status::ok;
         }
         for (const qvn::UsbDevice& device : claimed) {
             std::println("{:04x}:{:04x} is claimed by {}", device.vendor, device.product,
                          qvn_usb_driver_for(device.vendor, device.product));
         }
         std::println("USB devices seen: {}, claimed: {}", devices.size(), claimed.size());
-        return claimed.empty() ? 4 : 0;
+        return claimed.empty() ? status::no_device : status::ok;
     });
 }
 
@@ -310,7 +362,7 @@ int command_serve(const qvn::Log& log, const Options& options)
     return with_attached_devices(log, [&](const qvn::UsbBus& bus, std::span<const qvn::UsbDevice>, const std::vector<qvn::UsbDevice>& claimed) {
         if (claimed.empty()) {
             log.write(qvn::LogLevel::error, "no supported tuner is attached");
-            return 4;
+            return status::no_device;
         }
         if (!options.device) {
             return serve(log, options, bus, claimed);
@@ -318,7 +370,7 @@ int command_serve(const qvn::Log& log, const Options& options)
         const auto chosen = qvn::select_device(claimed, *options.device);
         if (!chosen) {
             log.write(qvn::LogLevel::error, "no supported tuner is attached at that bus and address");
-            return 4;
+            return status::no_device;
         }
         return serve(log, options, bus, std::span<const qvn::UsbDevice>(&*chosen, 1));
     });
@@ -339,12 +391,7 @@ void tell_change(const qvn::Log& log, qvn::UsbChange change, const qvn::ClaimedD
 bool watch_devices(const qvn::Log& log, const qvn::UsbBus& bus, const std::stop_token& stop)
 {
     qvn::DepartureLedger ledger(
-        [&](const qvn::UsbDevice& device) -> std::optional<qvn::ClaimedDevice> {
-            if (qvn_usb_driver_for(device.vendor, device.product) == nullptr) {
-                return std::nullopt;
-            }
-            return claimed_by(bus, device);
-        },
+        [&](const qvn::UsbDevice& device) { return claimed_by(bus, device); },
         [&](qvn::UsbChange change, const qvn::ClaimedDevice& claimed) { tell_change(log, change, claimed); });
     try {
         const auto result = bus.watch(stop, std::ref(ledger), [] {
@@ -368,26 +415,10 @@ int command_watch(const qvn::Log& log, const Options& options)
     const auto bus = qvn::UsbBus::open(log);
     if (!bus) {
         log.write(qvn::LogLevel::error, "libusb did not start: {}", bus.error());
-        return 2;
+        return status::failed;
     }
-    sigset_t ending;
-    sigemptyset(&ending);
-    sigaddset(&ending, SIGINT);
-    sigaddset(&ending, SIGTERM);
-    std::atomic<bool> failed = false;
     log.write(qvn::LogLevel::info, "watching for devices that arrive or leave");
-    const std::jthread watching([&](const std::stop_token& stop) {
-        failed = !watch_devices(log, *bus, stop);
-        // Wakes the waiting thread, which would otherwise wait for nothing.
-        if (!stop.stop_requested()) {
-            ::kill(::getpid(), SIGTERM);
-        }
-    });
-    const std::jthread supervising = qvn::watch_parent(log, options.parent, [] { ::kill(::getpid(), SIGTERM); });
-    int received = 0;
-    sigwait(&ending, &received);
-    log.write(qvn::LogLevel::info, "stopping on signal {}", received);
-    return failed ? 2 : 0;
+    return run_until_ended(log, options.parent, [&](const std::stop_token& stop) { return watch_devices(log, *bus, stop); }, [] {});
 }
 
 }  // namespace
@@ -396,7 +427,7 @@ int main(int argc, char* argv[])
 {
     if (argc == 2 && std::string_view(argv[1]) == "--version") {
         std::println("qvnusbdvb {}", QVN_VERSION);
-        return 0;
+        return status::ok;
     }
     const auto options = parse(std::span<char* const>(argv, static_cast<std::size_t>(argc)));
     if (!options) {
@@ -406,14 +437,11 @@ int main(int argc, char* argv[])
             lead = "      ";
         }
         std::println(stderr, "{} qvnusbdvb --version", lead);
-        return 2;
+        return status::failed;
     }
     // Blocked before threads start, so the waiting one gets them.
     if (options->command->supervised) {
-        sigset_t ending;
-        sigemptyset(&ending);
-        sigaddset(&ending, SIGINT);
-        sigaddset(&ending, SIGTERM);
+        const sigset_t ending = ending_signals();
         pthread_sigmask(SIG_BLOCK, &ending, nullptr);
     }
 
