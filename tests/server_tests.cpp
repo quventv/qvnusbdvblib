@@ -52,6 +52,8 @@ public:
     std::atomic<int> tune_error = -1;
     std::atomic<int> read_error = -1;
     std::atomic<bool> overflowing = false;
+    /// How many times the status has been asked.
+    std::atomic<int> samples = 0;
     std::atomic<std::size_t> chunk = 188 * 10;
     std::atomic<bool> streaming = false;
     std::atomic<std::uint32_t> tuned_hz = 0;
@@ -113,6 +115,7 @@ public:
 
     std::expected<Signal, TunerError> signal() override
     {
+        ++samples;
         if (signal_error >= 0) {
             return std::unexpected(static_cast<TunerError>(signal_error.load()));
         }
@@ -169,9 +172,24 @@ private:
 };
 
 /// A server running on its own thread over a scripted tuner.
+/// The steady clock with the jumps a case makes, so that no limit is waited out.
+class JumpingClock final {
+public:
+    [[nodiscard]] std::chrono::steady_clock::time_point now() const
+    {
+        return std::chrono::steady_clock::now() + std::chrono::milliseconds(_jumped.load());
+    }
+
+    void jump(std::chrono::milliseconds by) { _jumped += by.count(); }
+
+private:
+    std::atomic<std::chrono::milliseconds::rep> _jumped = 0;
+};
+
 struct Running {
     Folder folder;
     ScriptedTuner tuner;
+    JumpingClock clock;
     std::unique_ptr<Server> server;
     std::jthread thread;
 
@@ -180,10 +198,18 @@ struct Running {
     {
         auto listening = Server::listen(log, tuner,
                                         ServerOptions{.socket = folder.socket(), .lock_timeout = lock_timeout, .stream_backlog = backlog,
-                                                      .fault_grace = fault_grace, .opening_limit = opening_limit});
+                                                      .fault_grace = fault_grace, .opening_limit = opening_limit,
+                                                      .clock = [this] { return clock.now(); }});
         require(listening.has_value(), "the server to listen");
         server = std::move(*listening);
         thread = std::jthread([this](const std::stop_token& stop) { server->run(stop); });
+    }
+
+    /// Waits until the server has read the status once more, from start to end.
+    [[nodiscard]] bool sampled_again() const
+    {
+        const int before = tuner.samples;
+        return eventually([&] { return tuner.samples > before + 1; });
     }
 
     [[nodiscard]] std::unique_ptr<BridgeClient> open(std::string_view role, std::string_view expected_error = {}, int protocol = 3) const
@@ -363,26 +389,35 @@ void tune_lock_and_stream()
 
 void no_signal_then_lock_then_loss()
 {
-    Running running(150ms);
+    Running running(1h);
     running.tuner.reception = Signal::none;
     const auto control = running.open("control");
-    const auto started = std::chrono::steady_clock::now();
+    const auto state = [&] { return ask(*control, {{"command", "status"}}).value("state", std::string()); };
     check(ask(*control, tune_message()).value("ok", false), "the tune");
-    check(control->receive_until("state", "no_signal").has_value(), "no signal to be reported");
-    check(std::chrono::steady_clock::now() - started >= 150ms, "after the lock time limit and not before");
+    running.clock.jump(59min);
+    check(running.sampled_again() && state() == "tuning", "no verdict before the lock time limit");
+    running.clock.jump(2min);
+    check(control->receive_until("state", "no_signal").has_value(), "no signal to be reported once the limit has passed");
     running.tuner.reception = Signal::locked;
     check(control->receive_until("state", "locked").has_value(), "a signal that arrives later to be reported");
     running.tuner.reception = Signal::carrier;
     check(control->receive_until("state", "tuning").has_value(), "a lost lock to be reported");
+    running.clock.jump(59min);
+    check(running.sampled_again() && state() == "tuning", "the limit to run again from the loss");
+    running.clock.jump(2min);
     check(control->receive_until("state", "no_signal").has_value(), "and then no signal");
 }
 
 void tuner_that_does_not_start()
 {
-    Running running(150ms);
+    Running running(1h);
     running.tuner.signal_error = static_cast<int>(TunerError::not_ready);
     const auto control = running.open("control");
     check(ask(*control, tune_message()).value("ok", false), "the tune");
+    running.clock.jump(59min);
+    check(running.sampled_again() && ask(*control, {{"command", "status"}}).value("state", std::string()) == "tuning",
+        "a demodulator still starting to be waited for");
+    running.clock.jump(2min);
     check(control->receive_until("state", "failed").has_value(), "a demodulator that never starts to be a failure, not an empty channel");
     check(running.tuner.stops == 1, "the tuner to be stopped");
     running.tuner.signal_error = -1;
@@ -493,27 +528,31 @@ void only_what_the_tuner_receives()
 void passing_and_lasting_status_faults()
 {
     const qvn::Log warnings(qvn::LogLevel::warn);
-    Running running(5s, 4U * 1024U * 1024U, 500ms, warnings);
+    Running running(5s, 4U * 1024U * 1024U, 1h, warnings);
     const auto control = running.open("control");
+    const auto state = [&] { return ask(*control, {{"command", "status"}}).value("state", std::string()); };
     check(ask(*control, tune_message()).value("ok", false), "the tune");
     check(control->receive_until("state", "locked").has_value(), "the lock");
     const std::string passing = qvn::testing::captured_error([&] {
         running.tuner.signal_error = static_cast<int>(TunerError::failed);
-        std::this_thread::sleep_for(100ms);
+        check(running.sampled_again(), "a status that fails");
         running.tuner.signal_error = -1;
-        std::this_thread::sleep_for(700ms);
+        check(running.sampled_again(), "and answers again");
+        running.clock.jump(2h);
+        check(running.sampled_again() && state() == "locked", "a passing fault to be forgiven, however long ago it was");
     });
     check(passing.empty(), "a passing fault to raise no warning");
-    check(ask(*control, {{"command", "status"}}).value("state", std::string()) == "locked", "a passing fault to be forgiven");
     check(running.tuner.stops == 0, "without stopping the tuner");
-    const auto started = std::chrono::steady_clock::now();
     bool failed = false;
     const std::string lasting = qvn::testing::captured_error([&] {
         running.tuner.signal_error = static_cast<int>(TunerError::failed);
+        check(running.sampled_again(), "a status that keeps failing");
+        running.clock.jump(59min);
+        check(running.sampled_again() && state() == "locked", "no fault before the grace has passed");
+        running.clock.jump(2min);
         failed = control->receive_until("state", "failed").has_value();
     });
     check(failed, "a lasting fault to end the session");
-    check(std::chrono::steady_clock::now() - started >= 500ms, "after the grace and not before");
     check(lasting.find("warn: the tuner did not answer its status") != std::string::npos, "and to be warned about");
 }
 
@@ -673,7 +712,7 @@ void client_that_leaves()
 
 void silent_connections()
 {
-    Running running(5s, 4U * 1024U * 1024U, 2s, quiet, 1s);
+    Running running(5s, 4U * 1024U * 1024U, 2s, quiet, 1h);
     std::vector<std::unique_ptr<BridgeClient>> silent;
     for (int index = 0; index < 4; ++index) {
         silent.push_back(std::make_unique<BridgeClient>(running.folder.socket()));
@@ -681,6 +720,7 @@ void silent_connections()
     // Accepted in order, so the fifth meets four taken places.
     BridgeClient fifth(running.folder.socket());
     check(fifth.closed_by_server(2s), "a fifth connection to be refused while four say nothing");
+    running.clock.jump(2h);
     for (const auto& client : silent) {
         check(client->closed_by_server(), "a connection that never says who it is to be closed");
     }

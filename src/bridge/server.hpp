@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <poll.h>
 #include <stop_token>
@@ -39,6 +40,8 @@ struct ServerOptions {
     bool ends_with_device = false;
     /// How long a connection may stay silent before it loses its place among those that have yet to say who they are.
     std::chrono::milliseconds opening_limit{5'000};
+    /// Tells the time the server measures its limits with; the steady clock unless a case sets its own.
+    std::function<std::chrono::steady_clock::time_point()> clock = [] { return std::chrono::steady_clock::now(); };
 };
 
 /// Serves one tuner on a Unix domain socket.

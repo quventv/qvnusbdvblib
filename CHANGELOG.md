@@ -13,6 +13,7 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 - Let the time a connection may stay silent before it loses its place be an option of the server, five seconds unless it is set.
 - Let the clock that counts the window of a repeated warning be given to the log, so that the end of a window is proved without waiting for it.
 - Write the flag of overflow on every read of the tuner, so that a caller that did not clear it no longer reads a stale value.
+- Let the server read the time of its limits from a clock of its options, and the watch of a supervisor the call it waits with, so that a limit is proved by moving the clock and a failed wait by a call that fails.
 
 ### Fixed
 - Keep the alternate setting an interface was given as the one in use, so that a driver that looks up an endpoint finds those of that setting, where it saw the first setting of the interface.
@@ -24,6 +25,7 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 - End a supervised process with an error in the log when the wait for its supervisor fails, in place of spinning.
 - Answer a failure to the drivers, in place of ending the process, when the memory for a transfer cannot be had.
 - Give the wait for devices its seconds and microseconds apart, so that a wait of a second or more is not refused.
+- Keep at most 1024 new lines in each window of the limit on repeated warnings, and count the ones past it, so that warnings that each differ no longer grow the memory without bound.
 
 ## [0.3.1] - 2026-12-12
 

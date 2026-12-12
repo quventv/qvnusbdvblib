@@ -32,6 +32,8 @@ public:
     static constexpr std::size_t kept_lines = 256;
     /// How many windows a held count outlives its own, so that a fault that comes back is still counted.
     static constexpr int held_windows = 10;
+    /// The most lines a window lets in for the first time; the ones past it are counted apart and not kept.
+    static constexpr std::size_t new_lines = 1024;
 
     /// Tells the time; the clock of the system unless a case sets its own.
     using Clock = std::function<std::chrono::steady_clock::time_point()>;
@@ -50,6 +52,10 @@ public:
     {
         const std::lock_guard lock(_lock);
         const auto now = _clock();
+        if (now - _opened >= _window) {
+            _opened = now;
+            _fresh = 0;
+        }
         // Ended windows go; a held count outlives them.
         if (_seen.size() > kept_lines) {
             std::erase_if(_seen, [&](const auto& entry) {
@@ -57,7 +63,16 @@ public:
                 return age >= _window * held_windows || (age >= _window && entry.second.held == 0);
             });
         }
-        auto [found, added] = _seen.try_emplace(line, Count{now, 0, 0});
+        auto found = _seen.find(line);
+        const bool added = found == _seen.end();
+        if (added) {
+            if (_fresh >= new_lines) {
+                ++_refused;
+                return std::nullopt;
+            }
+            ++_fresh;
+            found = _seen.emplace(line, Count{now, 0, 0}).first;
+        }
         Count& count = found->second;
         std::size_t held_before = 0;
         if (!added && now - count.start >= _window) {
@@ -73,6 +88,13 @@ public:
         return held_before;
     }
 
+    /// @return How many lines past the limit of a window were held back since the last call.
+    [[nodiscard]] std::size_t take_refused()
+    {
+        const std::lock_guard lock(_lock);
+        return std::exchange(_refused, 0);
+    }
+
 private:
     /// What one line has done in its window.
     struct Count {
@@ -85,6 +107,9 @@ private:
     Clock _clock;
     std::mutex _lock;
     std::map<std::string, Count> _seen;
+    std::chrono::steady_clock::time_point _opened{};
+    std::size_t _fresh = 0;
+    std::size_t _refused = 0;
 };
 
 /// Writes the messages at or above a threshold to standard error; a warning or an error at most five times a window.
@@ -132,6 +157,9 @@ public:
         const std::optional<std::size_t> held = _limit->admit(line);
         if (!held) {
             return;
+        }
+        if (const std::size_t refused = _limit->take_refused(); refused != 0) {
+            std::println(stderr, "warn: {} other lines were held back past the limit of a window", refused);
         }
         if (*held == 0) {
             std::println(stderr, "{}", line);
