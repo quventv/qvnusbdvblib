@@ -52,6 +52,20 @@ std::uint8_t SimulatedTransport::alternate_of(std::uint8_t interface_number) con
     return found == _alternates.end() ? 0 : found->second;
 }
 
+std::size_t SimulatedTransport::pending() const
+{
+    const std::lock_guard lock(_device_lock);
+    return _pending.size();
+}
+
+bool SimulatedTransport::asked_again(std::chrono::milliseconds within) const
+{
+    std::unique_lock lock(_device_lock);
+    // The pass under way may have begun before this call.
+    const std::uint64_t wanted = _passes + 2;
+    return _passed.wait_for(lock, within, [&] { return _passes >= wanted; });
+}
+
 qvn_usb_status SimulatedTransport::start(Transfer& transfer)
 {
     const std::lock_guard lock(_device_lock);
@@ -136,6 +150,8 @@ void SimulatedTransport::run(const std::stop_token& stop)
             finish(*transfer, answer.status, answer.actual_length);
         }
         lock.lock();
+        ++_passes;
+        _passed.notify_all();
         // A silent device is asked again; new work wakes it.
         _work.wait_for(lock, stop, std::chrono::milliseconds(1), [] { return false; });
     }

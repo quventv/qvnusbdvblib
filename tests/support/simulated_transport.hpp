@@ -59,6 +59,14 @@ public:
     /// @return The alternate setting last selected on it.
     [[nodiscard]] std::uint8_t alternate_of(std::uint8_t interface_number) const;
 
+    /// @return The transfers the device has not ended.
+    [[nodiscard]] std::size_t pending() const;
+
+    /// Waits until the device has been asked twice more, so that what it could end has ended.
+    /// @param within The longest wait; only a case that is failing spends it.
+    /// @return True once it has, false when the time passes first.
+    [[nodiscard]] bool asked_again(std::chrono::milliseconds within = std::chrono::seconds(10)) const;
+
 private:
     /// A transfer the device has not answered yet.
     struct Pending {
@@ -78,6 +86,8 @@ private:
     const qvn_usb_description _description;
     mutable std::mutex _device_lock;
     std::condition_variable_any _work;
+    mutable std::condition_variable_any _passed;
+    std::uint64_t _passes = 0;
     std::deque<Pending> _pending;
     std::set<std::uint8_t> _stalled;
     std::map<std::uint8_t, std::uint8_t> _alternates;

@@ -186,12 +186,12 @@ void tunes_locks_and_streams()
     check(first.packets >= 10'000 && first.broken == 0, "ten thousand packets in order");
 
     // Packets stay unread, as when a client stops between reads.
-    std::this_thread::sleep_for(100ms);
+    check(transport->asked_again(), "packets to arrive unread");
     (*tuner)->stop();
     std::vector<std::uint8_t> buffer(188 * 348);
     const auto left = (*tuner)->read(buffer).value_or(qvn::bridge::TunerData{.length = 1});
     check(left.length == 0, "nothing of the stopped multiplex, got " + std::to_string(left.length) + " bytes");
-    std::this_thread::sleep_for(100ms);
+    check(transport->asked_again(), "the transport to pass after the stop");
     check((*tuner)->read(buffer).value_or(qvn::bridge::TunerData{.length = 1}).length == 0, "nothing after a stop");
 
     check((*tuner)->tune(qvn::bridge::TerrestrialTune{.delivery = qvn::bridge::Delivery::dvbt2, .frequency_hz = 522'000'000, .bandwidth_hz = 8'000'000}).has_value(), "another channel");
@@ -217,7 +217,7 @@ void selects_a_pipe()
               return measures.cnr_mdb == 25'000 && measures.strength_mdbm == SimulatedTuner::strength * 1'000;
           }),
           "the ratio of the demodulator and the strength of the tuner");
-    std::this_thread::sleep_for(100ms);
+    check(transport->asked_again(), "the transport to pass");
     check(stick.demodulator.pipe == SimulatedDemodulator::no_selection, "no pipe selection in DVB-T");
     const auto selects = [&](std::optional<std::uint8_t> plp, int expected) {
         const qvn::bridge::TuneRequest request{
@@ -264,7 +264,7 @@ void no_signal()
         return;
     }
     check(eventually([&] { return (*tuner)->signal() == Signal::none; }), "a demodulator that answers without a lock");
-    std::this_thread::sleep_for(200ms);
+    check(transport->asked_again(), "the transport to pass");
     std::vector<std::uint8_t> buffer(188 * 348);
     // A status read may find it busy; await the answer.
     std::expected<Signal, TunerError> reception = Signal::locked;

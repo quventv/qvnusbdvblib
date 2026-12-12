@@ -74,15 +74,14 @@ void synchronous_bulk()
     check(actual == 188 && data[0] == 0x47, "a whole packet");
     check(qvn_harness_write_register(rig.harness, 0x5F, 0x00) >= 0, "the stream to be disabled");
     const auto started = std::chrono::steady_clock::now();
-    check(is(qvn_harness_bulk_read(rig.harness, stream_endpoint, data.data(), 188, 60, &actual), "ETIMEDOUT"), "silence to time out");
-    check(actual == 0 && std::chrono::steady_clock::now() - started >= 60ms, "after the limit, with nothing");
-    const auto waiting = std::chrono::steady_clock::now();
+    check(is(qvn_harness_bulk_read(rig.harness, stream_endpoint, data.data(), 188, 5, &actual), "ETIMEDOUT"), "silence to time out");
+    check(actual == 0 && std::chrono::steady_clock::now() - started >= 5ms, "after the limit, with nothing");
+    // Unplugged only once the read is waiting.
     std::jthread leaving([&rig] {
-        std::this_thread::sleep_for(50ms);
+        static_cast<void>(eventually([&] { return rig.transport->pending() > 0; }));
         rig.transport->unplug();
     });
     check(is(qvn_harness_bulk_read(rig.harness, stream_endpoint, data.data(), 188, 5000, &actual), "ENODEV"), "removal to end the wait");
-    check(std::chrono::steady_clock::now() - waiting >= 50ms, "a wait that was under way when the device left");
 }
 
 /// A device that answers a string request with whatever it is told to.
@@ -166,8 +165,8 @@ void control_faults()
     check(qvn_harness_control_read(rig.harness, 0, 0, data.data(), 4, 100) == 4, "the next request to succeed");
     rig.bridge.silent = true;
     const auto started = std::chrono::steady_clock::now();
-    check(is(qvn_harness_control_read(rig.harness, 0, 0, data.data(), 4, 60), "ETIMEDOUT"), "silence to time out");
-    check(std::chrono::steady_clock::now() - started >= 60ms, "after the time limit");
+    check(is(qvn_harness_control_read(rig.harness, 0, 0, data.data(), 4, 5), "ETIMEDOUT"), "silence to time out");
+    check(std::chrono::steady_clock::now() - started >= 5ms, "after the time limit");
     // em28xx_read_reg folds every failure it does not name into EIO.
     check(is(qvn_harness_read_register(rig.harness, 0), "EIO"), "em28xx to report a failed register read");
 }
@@ -179,7 +178,7 @@ void stream(int bulk)
     check(eventually([&] { return rig.counts().completions >= 20; }), "twenty completions");
     qvn_harness_stop_stream(rig.harness);
     const qvn_stream_counts stopped = rig.counts();
-    std::this_thread::sleep_for(20ms);
+    check(rig.transport->asked_again(), "the device to be asked again");
     check(rig.counts().completions == stopped.completions, "no completion after the stop");
     check(stopped.bytes > 0 && stopped.misaligned == 0, "transport packets");
     // URBs killed at the stop are not counted as errors.
@@ -194,7 +193,7 @@ void silent_stream_stops()
     Rig rig;
     rig.bridge.no_signal = true;
     check(qvn_harness_start_stream(rig.harness) == 0, "streaming to start");
-    std::this_thread::sleep_for(50ms);
+    check(rig.transport->asked_again(), "the device to be asked");
     check(rig.counts().completions == 0, "no data without a signal");
     qvn_harness_stop_stream(rig.harness);
     check(rig.counts().completions == 0, "the stop to return with nothing delivered");
@@ -252,9 +251,10 @@ void removed_while_streaming()
     check(qvn_harness_start_stream(harness) == 0, "streaming to start");
     check(eventually([&] { return counts().bytes > 0; }), "data");
     transport->unplug();
-    std::this_thread::sleep_for(50ms);
+    check(eventually([&] { return transport->pending() == 0; }), "every transfer to end");
+    check(transport->asked_again(), "the transport to pass once more");
     const qvn_stream_counts gone = counts();
-    std::this_thread::sleep_for(50ms);
+    check(transport->asked_again(), "the transport to pass again");
     check(counts().completions == gone.completions, "em28xx not to resubmit to a device that left");
     // em28xx returns on ESHUTDOWN, so later calls see removal.
     check(is(qvn_harness_read_register(harness, 0), "ENODEV"), "register reads to say the device left");

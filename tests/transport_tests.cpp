@@ -155,7 +155,7 @@ void completions_on_their_own_thread()
         check(transport.submit(transfers.back(), bulk_read(buffer), 0ms, [&](qvn_usb_status, std::uint32_t) {
             overlaps += running++ != 0;
             own_thread = own_thread && transport.on_completion_thread() && std::this_thread::get_id() != submitter;
-            std::this_thread::sleep_for(1ms);
+            std::this_thread::yield();
             --running;
             ++done;
         }) == QVN_USB_OK, "every submission to be accepted");
@@ -335,7 +335,7 @@ void kill_waits_for_the_completion()
     SimulatedTransport transport(quiet, device);
     Read read;
     check(read.submit(transport) == QVN_USB_OK, "the submission");
-    std::this_thread::sleep_for(50ms);
+    check(transport.asked_again(), "the silent device to be asked");
     check(read.completions == 0, "a silent device to keep the transfer waiting");
     transport.kill(read.transfer);
     check(read.completions == 1 && read.status == QVN_USB_CANCELLED, "the completion to have run when kill returns");
@@ -361,10 +361,11 @@ void kill_stops_a_resubmitting_transfer()
             }
         };
         check(transport.submit(transfer, bulk_read(buffer), 0ms, completion) == QVN_USB_OK, "the submission");
-        std::this_thread::sleep_for(std::chrono::microseconds(137 * round));
+        // The kill lands at a different depth of the chain.
+        check(eventually([&] { return completions >= round % 4; }), "the chain to run");
         transport.kill(transfer);
         const int at_return = completions;
-        std::this_thread::sleep_for(5ms);
+        check(transport.asked_again(), "the device to be asked again");
         check(completions == at_return, "no completion after kill returned");
     }
 }

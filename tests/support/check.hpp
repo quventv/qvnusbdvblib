@@ -55,11 +55,17 @@ inline void require(bool condition, std::string_view what, std::source_location 
                                      std::chrono::milliseconds within = std::chrono::seconds(10))
 {
     const auto limit = std::chrono::steady_clock::now() + within;
-    while (!condition()) {
+    constexpr unsigned yields = 64;
+    for (unsigned look = 0; !condition(); ++look) {
         if (std::chrono::steady_clock::now() > limit) {
             return false;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (look < yields) {
+            std::this_thread::yield();
+        }
+        else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
     }
     return true;
 }
