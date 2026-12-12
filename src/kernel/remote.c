@@ -48,7 +48,7 @@ rc_allocate_device(enum rc_driver_type type)
 {
 	struct rc_dev *dev = kzalloc(sizeof(*dev), GFP_KERNEL);
 
-	if (dev != NULL)
+	if (dev != nullptr)
 		dev->driver_type = type;
 	return (dev);
 }

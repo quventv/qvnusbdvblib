@@ -7,11 +7,11 @@ int
 request_firmware(const struct firmware **ppfw, const char *name, struct device *device)
 {
 	struct firmware *fw;
-	uint8_t *data = NULL;
+	uint8_t *data = nullptr;
 	size_t size = 0;
 
 	/* Drivers release the pointer on their error paths too. */
-	*ppfw = NULL;
+	*ppfw = nullptr;
 	switch (qvn_firmware_read(name, &data, &size)) {
 	case QVN_FIRMWARE_OK:
 		break;
@@ -21,7 +21,8 @@ request_firmware(const struct firmware **ppfw, const char *name, struct device *
 		return (-EINVAL);
 	}
 	fw = kzalloc(sizeof(*fw), GFP_KERNEL);
-	if (fw == NULL) {
+	if (fw == nullptr) {
+		printk(KERN_ERR "qvnusbdvb: no memory for a firmware of %zu bytes\n", size);
 		free(data);
 		return (-ENOMEM);
 	}
@@ -34,11 +35,14 @@ request_firmware(const struct firmware **ppfw, const char *name, struct device *
 void
 release_firmware(const struct firmware *fw)
 {
-	if (fw == NULL)
+	if (fw == nullptr)
 		return;
 	free((void *)fw->data);
 	kfree(fw);
 }
+
+/* The longest name of a firmware file, with its terminator. */
+constexpr size_t QVN_FIRMWARE_NAME_BYTES = 128;
 
 /* A request answered later, off the caller's stack. */
 struct qvn_firmware_request {
@@ -46,18 +50,22 @@ struct qvn_firmware_request {
 	struct device *device;
 	void *context;
 	firmware_cb_t *cont;
-	char name[128];
+	char name[QVN_FIRMWARE_NAME_BYTES];
 };
 
 static void
 qvn_firmware_answer(struct work_struct *work)
 {
 	struct qvn_firmware_request *request = container_of(work, struct qvn_firmware_request, work);
-	const struct firmware *fw = NULL;
+	const struct firmware *fw = nullptr;
 
 	/* A request that fails is answered with no firmware, as Linux does. */
-	if (request_firmware(&fw, request->name, request->device) != 0)
-		fw = NULL;
+	const int error = request_firmware(&fw, request->name, request->device);
+
+	if (error != 0) {
+		printk(KERN_DEBUG "qvnusbdvb: a firmware asked for later was not read: %d\n", error);
+		fw = nullptr;
+	}
 	request->cont(fw, request->context);
 	kfree(request);
 }
@@ -69,11 +77,15 @@ request_firmware_nowait(struct module *module, bool uevent, const char *name, st
 {
 	struct qvn_firmware_request *request;
 
-	if (name == NULL || cont == NULL || strlen(name) >= sizeof(request->name))
+	if (name == nullptr || cont == nullptr || strlen(name) >= sizeof(request->name)) {
+		printk(KERN_ERR "qvnusbdvb: a firmware request names no usable file or no receiver\n");
 		return (-EINVAL);
+	}
 	request = kzalloc(sizeof(*request), gfp);
-	if (request == NULL)
+	if (request == nullptr) {
+		printk(KERN_ERR "qvnusbdvb: no memory to request a firmware\n");
 		return (-ENOMEM);
+	}
 	strlcpy(request->name, name, sizeof(request->name));
 	request->device = device;
 	request->context = context;

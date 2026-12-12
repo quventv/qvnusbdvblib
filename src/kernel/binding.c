@@ -16,27 +16,29 @@ struct qvn_device {
 struct qvn_device *
 qvn_device_bind(struct qvn_usb_transport *transport, const struct qvn_usb_description *description, int candidate)
 {
-	const struct usb_device_id *id = NULL;
+	const struct usb_device_id *id = nullptr;
 	const struct usb_driver *driver = qvn_usb_match(description->vendor, description->product, candidate, &id);
 	struct usb_interface *intf;
 	struct qvn_device *device;
 	int i;
 
-	if (driver == NULL) {
+	if (driver == nullptr) {
 		printk(KERN_ERR "qvnusbdvb: no hosted driver claims %04x:%04x\n", description->vendor,
 		    description->product);
-		return (NULL);
+		return (nullptr);
 	}
 	device = kzalloc(sizeof(*device), GFP_KERNEL);
-	if (device == NULL)
-		return (NULL);
+	if (device == nullptr) {
+		printk(KERN_ERR "qvnusbdvb: no memory to bind the device\n");
+		return (nullptr);
+	}
 	device->driver = driver;
 	device->node = qvn_usb_node_create(transport, description);
-	if (device->node == NULL) {
+	if (device->node == nullptr) {
 		kfree(device);
-		return (NULL);
+		return (nullptr);
 	}
-	for (i = 0; (intf = qvn_usb_node_interface(device->node, i)) != NULL; i++) {
+	for (i = 0; (intf = qvn_usb_node_interface(device->node, i)) != nullptr; i++) {
 		int error = driver->probe(intf, id);
 
 		if (error == 0)
@@ -47,9 +49,11 @@ qvn_device_bind(struct qvn_usb_transport *transport, const struct qvn_usb_descri
 	/* em28xx initialises its DVB extension from a work queue. */
 	flush_scheduled_work();
 	if (device->bound_count == 0) {
+		printk(KERN_ERR "qvnusbdvb: %s accepted no interface of %04x:%04x\n", driver->name, description->vendor,
+		    description->product);
 		qvn_usb_node_destroy(device->node);
 		kfree(device);
-		return (NULL);
+		return (nullptr);
 	}
 	return (device);
 }
@@ -65,8 +69,9 @@ qvn_device_unbind(struct qvn_device *device)
 {
 	int i;
 
-	if (device == NULL)
+	if (device == nullptr)
 		return;
+	printk(KERN_DEBUG "qvnusbdvb: %s releases %d interfaces\n", device->driver->name, device->bound_count);
 	for (i = 0; i < device->bound_count; i++)
 		device->driver->disconnect(device->bound[i]);
 	flush_scheduled_work();
