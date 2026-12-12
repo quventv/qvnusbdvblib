@@ -7,9 +7,32 @@
  * BSD licence reproduced in LICENSES/webcamd.txt. The rest is new.
  */
 
+#include <stdckdint.h>
+
 #include <qvnusbdvb/kernel.h>
 
 #include "usb_core.h"
+
+/* The device number every device made from a description takes. */
+constexpr int QVN_DEVICE_NUMBER = 1;
+/* Where a setup packet states the length of its data stage. */
+constexpr int QVN_SETUP_LENGTH_OFFSET = 6;
+/* Where a pipe keeps its type, endpoint and device number, as Linux encodes it. */
+constexpr unsigned QVN_PIPE_TYPE_SHIFT = 30;
+constexpr unsigned QVN_PIPE_ENDPOINT_SHIFT = 15;
+constexpr unsigned QVN_PIPE_DEVICE_SHIFT = 8;
+/* The bits of a device number on the bus. */
+constexpr int QVN_DEVICE_NUMBER_MASK = 0x7F;
+/* The bits of wMaxPacketSize that state the size of one transaction. */
+constexpr int QVN_MAXP_MASK = 0x7FF;
+/* The largest exponent of a high speed interval. */
+constexpr int QVN_LONGEST_INTERVAL_EXPONENT = 16;
+/* The language of a string descriptor, English as written in the United States. */
+constexpr uint16_t QVN_LANGUAGE_EN_US = 0x0409;
+/* How long reading a string descriptor may take, in milliseconds. */
+constexpr uint32_t QVN_STRING_TIMEOUT_MS = 1000;
+/* The longest string descriptor, which its length byte bounds. */
+constexpr int QVN_DESCRIPTOR_BYTES = 255;
 
 /* The layout of a BSD LIST_HEAD, whose macro name Linux's list.h takes over. */
 static struct {
@@ -20,6 +43,8 @@ static struct {
 struct qvn_urb {
 	struct qvn_usb_transfer *transfer;
 	struct qvn_usb_iso_packet *packets;
+	/* The packets the array holds. */
+	int capacity;
 };
 
 /* A device made for one transport, with its interfaces, settings and endpoints in one block. */
@@ -80,6 +105,8 @@ qvn_kernel_speed(enum qvn_usb_speed speed)
 	return (USB_SPEED_UNKNOWN);
 }
 
+static_assert(QVN_USB_MAX_INTERFACES <= 32, "the set of interfaces seen is a mask of 32 bits");
+
 /* Within the limits, and with the settings of one interface next to each other. */
 static int
 qvn_usb_description_fits(const struct qvn_usb_description *description)
@@ -112,17 +139,20 @@ qvn_usb_node_create(struct qvn_usb_transport *transport, const struct qvn_usb_de
 
 	if (!qvn_usb_description_fits(description)) {
 		printk(KERN_ERR "qvnusbdvb: the description of the device cannot be used\n");
-		return (NULL);
+		return (nullptr);
 	}
 	node = kzalloc(sizeof(*node), GFP_KERNEL);
-	if (node == NULL)
-		return (NULL);
+	if (node == nullptr) {
+		printk(KERN_ERR "qvnusbdvb: no memory for the device\n");
+		return (nullptr);
+	}
 	node->device.bsd_udev = (struct libusb20_device *)transport;
 	node->device.speed = qvn_kernel_speed(description->speed);
-	node->device.devnum = 1;
-	node->device.descriptor.idVendor = description->vendor;
-	node->device.descriptor.idProduct = description->product;
-	node->device.descriptor.bcdDevice = description->release;
+	node->device.devnum = QVN_DEVICE_NUMBER;
+	/* A descriptor holds its numbers little endian, as the drivers read them. */
+	node->device.descriptor.idVendor = cpu_to_le16(description->vendor);
+	node->device.descriptor.idProduct = cpu_to_le16(description->product);
+	node->device.descriptor.bcdDevice = cpu_to_le16(description->release);
 	node->device.descriptor.bDeviceClass = description->device_class;
 	strlcpy(node->manufacturer, description->manufacturer, sizeof(node->manufacturer));
 	strlcpy(node->product, description->product_name, sizeof(node->product));
@@ -159,7 +189,7 @@ qvn_usb_node_create(struct qvn_usb_transport *transport, const struct qvn_usb_de
 			to->bLength = USB_DT_ENDPOINT_SIZE;
 			to->bEndpointAddress = from->endpoints[e].address;
 			to->bmAttributes = from->endpoints[e].attributes;
-			to->wMaxPacketSize = from->endpoints[e].max_packet_size;
+			to->wMaxPacketSize = cpu_to_le16(from->endpoints[e].max_packet_size);
 			to->bInterval = from->endpoints[e].interval;
 		}
 	}
@@ -175,7 +205,7 @@ qvn_usb_node_device(struct qvn_usb_node *node)
 struct usb_interface *
 qvn_usb_node_interface(struct qvn_usb_node *node, int index)
 {
-	return (index < node->config.desc.bNumInterfaces ? node->config.interface[index] : NULL);
+	return (index >= 0 && index < node->config.desc.bNumInterfaces ? node->config.interface[index] : nullptr);
 }
 
 void
@@ -188,10 +218,10 @@ qvn_usb_node_destroy(struct qvn_usb_node *node)
 static const struct usb_device_id *
 qvn_usb_claim(const struct usb_driver *driver, uint16_t vendor, uint16_t product)
 {
-	const struct usb_device_id *id, *claim = NULL;
+	const struct usb_device_id *id, *claim = nullptr;
 
 	/* A table ends with an entry that asks to match nothing. */
-	for (id = driver->id_table; id != NULL && id->match_flags != 0; id++) {
+	for (id = driver->id_table; id != nullptr && id->match_flags != 0; id++) {
 		if ((id->match_flags & USB_DEVICE_ID_MATCH_DEVICE) == USB_DEVICE_ID_MATCH_DEVICE &&
 		    id->idVendor == vendor && id->idProduct == product)
 			claim = id;
@@ -203,21 +233,21 @@ const struct usb_driver *
 qvn_usb_match(uint16_t vendor, uint16_t product, int candidate, const struct usb_device_id **match)
 {
 	const struct usb_driver *driver;
-	const struct usb_driver *found = NULL;
+	const struct usb_driver *found = nullptr;
 	int claiming = 0;
 
 	atomic_lock();
 	LIST_FOREACH(driver, &qvn_usb_drivers, linux_driver_list) {
-		if (qvn_usb_claim(driver, vendor, product) != NULL)
+		if (qvn_usb_claim(driver, vendor, product) != nullptr)
 			claiming++;
 	}
 	/* Registration adds at the head, so the driver registered first is the last and comes first here. */
 	LIST_FOREACH(driver, &qvn_usb_drivers, linux_driver_list) {
 		const struct usb_device_id *claim = qvn_usb_claim(driver, vendor, product);
 
-		if (claim != NULL && --claiming == candidate) {
+		if (claim != nullptr && --claiming == candidate) {
 			found = driver;
-			if (match != NULL)
+			if (match != nullptr)
 				*match = claim;
 		}
 	}
@@ -230,7 +260,7 @@ qvn_usb_candidates(uint16_t vendor, uint16_t product)
 {
 	int candidates = 0;
 
-	while (qvn_usb_match(vendor, product, candidates, NULL) != NULL)
+	while (qvn_usb_match(vendor, product, candidates, nullptr) != nullptr)
 		candidates++;
 	return (candidates);
 }
@@ -256,9 +286,9 @@ usb_deregister(struct usb_driver *drv)
 const char *
 qvn_usb_driver_for(uint16_t vendor, uint16_t product)
 {
-	const struct usb_driver *driver = qvn_usb_match(vendor, product, 0, NULL);
+	const struct usb_driver *driver = qvn_usb_match(vendor, product, 0, nullptr);
 
-	return (driver == NULL ? NULL : driver->name);
+	return (driver == nullptr ? nullptr : driver->name);
 }
 
 int
@@ -272,7 +302,7 @@ qvn_usb_supported(size_t index, struct qvn_supported_device *device)
 	atomic_lock();
 	LIST_FOREACH(driver, &qvn_usb_drivers, linux_driver_list) {
 		/* A table ends with an entry that asks to match nothing; only a whole device is listed. */
-		for (id = driver->id_table; !found && id != NULL && id->match_flags != 0; id++) {
+		for (id = driver->id_table; !found && id != nullptr && id->match_flags != 0; id++) {
 			if ((id->match_flags & USB_DEVICE_ID_MATCH_DEVICE) != USB_DEVICE_ID_MATCH_DEVICE)
 				continue;
 			if (seen++ == index) {
@@ -288,6 +318,7 @@ qvn_usb_supported(size_t index, struct qvn_supported_device *device)
 	atomic_unlock();
 	return (found);
 }
+
 /* The errno a call answers when it cannot be carried out. */
 static int
 qvn_errno_of_call(enum qvn_usb_status status)
@@ -333,7 +364,7 @@ urb_destroy(struct kref *kref)
 	struct urb *urb = container_of(kref, struct urb, kref);
 	struct qvn_urb *state = urb->hcpriv;
 
-	if (state != NULL) {
+	if (state != nullptr) {
 		qvn_usb_transfer_destroy(state->transfer);
 		kfree(state->packets);
 		kfree(state);
@@ -347,10 +378,12 @@ struct urb *
 usb_alloc_urb(uint16_t iso_packets, uint16_t mem_flags)
 {
 	struct urb *urb;
-	size_t size = sizeof(*urb) + (iso_packets * sizeof(urb->iso_frame_desc[0]));
+	size_t size;
 
+	if (ckd_mul(&size, (size_t)iso_packets, sizeof(urb->iso_frame_desc[0])) || ckd_add(&size, size, sizeof(*urb)))
+		return (nullptr);
 	urb = calloc(1, size);
-	if (urb != NULL) {
+	if (urb != nullptr) {
 		kref_init(&urb->kref);
 		INIT_LIST_HEAD(&urb->anchor_list);
 		urb->number_of_packets = iso_packets;
@@ -361,14 +394,14 @@ usb_alloc_urb(uint16_t iso_packets, uint16_t mem_flags)
 void
 usb_free_urb(struct urb *urb)
 {
-	if (urb != NULL)
+	if (urb != nullptr)
 		kref_put(&urb->kref, urb_destroy);
 }
 
 struct usb_device *
 usb_get_dev(struct usb_device *dev)
 {
-	if (dev != NULL)
+	if (dev != nullptr)
 		get_device(&dev->dev);
 	return (dev);
 }
@@ -376,7 +409,7 @@ usb_get_dev(struct usb_device *dev)
 void
 usb_put_dev(struct usb_device *dev)
 {
-	if (dev != NULL)
+	if (dev != nullptr)
 		put_device(&dev->dev);
 }
 
@@ -428,8 +461,8 @@ usb_fill_int_urb(struct urb *urb, struct usb_device *dev, unsigned int pipe, voi
 {
 	usb_fill_bulk_urb(urb, dev, pipe, transfer_buffer, buffer_length, complete_fn, context);
 	if (dev->speed == USB_SPEED_HIGH || dev->speed == USB_SPEED_SUPER || dev->speed == USB_SPEED_VARIABLE) {
-		/* As Linux: the exponent is kept within 1 to 16, so the shift is defined. */
-		interval = interval < 1 ? 1 : (interval > 16 ? 16 : interval);
+		/* As Linux: the exponent is clamped, so the shift is defined. */
+		interval = interval < 1 ? 1 : (interval > QVN_LONGEST_INTERVAL_EXPONENT ? QVN_LONGEST_INTERVAL_EXPONENT : interval);
 		urb->interval = 1 << (interval - 1);
 	} else
 		urb->interval = interval;
@@ -439,13 +472,14 @@ usb_fill_int_urb(struct urb *urb, struct usb_device *dev, unsigned int pipe, voi
 uint8_t
 usb_pipetype(unsigned int pipe)
 {
-	return ((pipe >> 30) & 3);
+	return ((pipe >> QVN_PIPE_TYPE_SHIFT) & 3);
 }
 
 unsigned int
 usb_create_host_endpoint(struct usb_device *dev, uint8_t type, uint8_t ep)
 {
-	return (((unsigned int)type << 30) | ((ep & 0xFF) << 15) | ((dev->devnum & 0x7F) << 8) | (ep & USB_DIR_IN));
+	return (((unsigned int)type << QVN_PIPE_TYPE_SHIFT) | ((unsigned int)ep << QVN_PIPE_ENDPOINT_SHIFT) |
+	    ((dev->devnum & QVN_DEVICE_NUMBER_MASK) << QVN_PIPE_DEVICE_SHIFT) | (ep & USB_DIR_IN));
 }
 
 int
@@ -492,6 +526,39 @@ qvn_urb_done(void *context, enum qvn_usb_status status, uint32_t actual_length)
 	kref_put(&urb->kref, urb_destroy);
 }
 
+/* The transport state of a URB, made at its first submission and grown when a later one names more packets. */
+static struct qvn_urb *
+qvn_state_of(struct urb *urb)
+{
+	struct qvn_urb *state = urb->hcpriv;
+	struct qvn_usb_iso_packet *packets;
+	size_t bytes;
+
+	if (state == nullptr) {
+		state = kzalloc(sizeof(*state), GFP_KERNEL);
+		if (state == nullptr)
+			return (nullptr);
+		state->transfer = qvn_usb_transfer_create();
+		if (state->transfer == nullptr) {
+			kfree(state);
+			return (nullptr);
+		}
+		urb->hcpriv = state;
+	}
+	if (state->packets != nullptr && urb->number_of_packets <= state->capacity)
+		return (state);
+	/* One spare, so that a URB without packets holds an array. */
+	if (ckd_mul(&bytes, (size_t)urb->number_of_packets + 1, sizeof(*packets)))
+		return (nullptr);
+	packets = kzalloc(bytes, GFP_KERNEL);
+	if (packets == nullptr)
+		return (nullptr);
+	kfree(state->packets);
+	state->packets = packets;
+	state->capacity = urb->number_of_packets;
+	return (state);
+}
+
 int
 usb_submit_urb(struct urb *urb, uint16_t mem_flags)
 {
@@ -500,17 +567,18 @@ usb_submit_urb(struct urb *urb, uint16_t mem_flags)
 	enum qvn_usb_status status;
 	int i;
 
-	if (urb == NULL || urb->dev == NULL || urb->complete == NULL)
+	if (urb == nullptr || urb->dev == nullptr || urb->complete == nullptr || urb->number_of_packets < 0)
 		return (-EINVAL);
-	if (qvn_transport_of(urb->dev) == NULL)
+	if (qvn_transport_of(urb->dev) == nullptr)
 		return (-ENODEV);
 
 	switch (usb_pipetype(urb->pipe)) {
 	case PIPE_CONTROL:
-		if (urb->setup_packet == NULL)
+		if (urb->setup_packet == nullptr)
 			return (-EINVAL);
 		/* As Linux: the data stage is the buffer, which the transport sizes from the setup. */
-		if ((uint32_t)(urb->setup_packet[6] | (urb->setup_packet[7] << 8)) != (uint32_t)urb->transfer_buffer_length)
+		if ((uint32_t)(urb->setup_packet[QVN_SETUP_LENGTH_OFFSET] | (urb->setup_packet[QVN_SETUP_LENGTH_OFFSET + 1] << 8)) !=
+		    (uint32_t)urb->transfer_buffer_length)
 			return (-EBADR);
 		request.type = QVN_USB_CONTROL;
 		memcpy(request.setup, urb->setup_packet, sizeof(request.setup));
@@ -528,20 +596,10 @@ usb_submit_urb(struct urb *urb, uint16_t mem_flags)
 		return (-ENOSYS);
 	}
 
-	state = urb->hcpriv;
-	if (state == NULL) {
-		state = kzalloc(sizeof(*state), GFP_KERNEL);
-		if (state == NULL)
-			return (-ENOMEM);
-		state->transfer = qvn_usb_transfer_create();
-		state->packets = kzalloc(sizeof(state->packets[0]) * (urb->number_of_packets + 1), GFP_KERNEL);
-		if (state->transfer == NULL || state->packets == NULL) {
-			qvn_usb_transfer_destroy(state->transfer);
-			kfree(state->packets);
-			kfree(state);
-			return (-ENOMEM);
-		}
-		urb->hcpriv = state;
+	state = qvn_state_of(urb);
+	if (state == nullptr) {
+		printk(KERN_ERR "qvnusbdvb: no memory to submit a URB\n");
+		return (-ENOMEM);
 	}
 	for (i = 0; i < urb->number_of_packets; i++) {
 		state->packets[i].offset = urb->iso_frame_desc[i].offset;
@@ -558,9 +616,12 @@ usb_submit_urb(struct urb *urb, uint16_t mem_flags)
 	kref_get(&urb->kref);
 	status = qvn_usb_submit(qvn_transport_of(urb->dev), state->transfer, &request, 0, qvn_urb_done, urb);
 	if (status != QVN_USB_OK) {
-		urb->status = qvn_errno_of_call(status);
+		const int error = qvn_errno_of_call(status);
+
+		printk(KERN_DEBUG "qvnusbdvb: a URB was not accepted: %d\n", error);
+		urb->status = error;
 		kref_put(&urb->kref, urb_destroy);
-		return (qvn_errno_of_call(status));
+		return (error);
 	}
 	return (0);
 }
@@ -571,7 +632,7 @@ usb_kill_urb(struct urb *urb)
 	struct qvn_urb *state;
 	uint32_t held;
 
-	if (urb == NULL || urb->dev == NULL || urb->hcpriv == NULL)
+	if (urb == nullptr || urb->dev == nullptr || urb->hcpriv == nullptr)
 		return;
 	state = urb->hcpriv;
 	atomic_lock();
@@ -597,7 +658,7 @@ usb_control_msg(struct usb_device *dev, unsigned int pipe, uint8_t request, uint
 	uint32_t actual = 0;
 	uint32_t held;
 
-	if (qvn_transport_of(dev) == NULL)
+	if (qvn_transport_of(dev) == nullptr)
 		return (-ENODEV);
 	held = qvn_release_lock();
 	status = qvn_usb_control(qvn_transport_of(dev), setup, data, size, timeout, &actual);
@@ -605,17 +666,21 @@ usb_control_msg(struct usb_device *dev, unsigned int pipe, uint8_t request, uint
 	return (status == QVN_USB_OK ? (int)actual : qvn_errno_of_call(status));
 }
 
+static void qvn_select_setting(struct usb_device *dev, uint8_t ifnum, uint8_t alternate);
+
 int
 usb_set_interface(struct usb_device *dev, uint8_t ifnum, uint8_t alternate)
 {
 	enum qvn_usb_status status;
 	uint32_t held;
 
-	if (qvn_transport_of(dev) == NULL)
+	if (qvn_transport_of(dev) == nullptr)
 		return (-ENODEV);
 	held = qvn_release_lock();
 	status = qvn_usb_set_interface(qvn_transport_of(dev), ifnum, alternate);
 	qvn_retake_lock(held);
+	if (status == QVN_USB_OK)
+		qvn_select_setting(dev, ifnum, alternate);
 	return (qvn_errno_of_call(status));
 }
 
@@ -625,7 +690,7 @@ usb_clear_halt(struct usb_device *dev, unsigned int pipe)
 	enum qvn_usb_status status;
 	uint32_t held;
 
-	if (qvn_transport_of(dev) == NULL)
+	if (qvn_transport_of(dev) == nullptr)
 		return (-ENODEV);
 	held = qvn_release_lock();
 	status = qvn_usb_clear_halt(qvn_transport_of(dev), usb_pipeendpoint(pipe) | (pipe & USB_DIR_IN));
@@ -667,9 +732,9 @@ usb_bulk_msg(struct usb_device *dev, unsigned int pipe, void *data, int len, int
 	enum qvn_usb_status status;
 	uint32_t held;
 
-	if (actual_length != NULL)
+	if (actual_length != nullptr)
 		*actual_length = 0;
-	if (qvn_transport_of(dev) == NULL)
+	if (qvn_transport_of(dev) == nullptr)
 		return (-ENODEV);
 	if (len < 0 || timeout < 0)
 		return (-EINVAL);
@@ -678,7 +743,7 @@ usb_bulk_msg(struct usb_device *dev, unsigned int pipe, void *data, int len, int
 		return (-ENOSYS);
 	}
 	transfer = qvn_usb_transfer_create();
-	if (transfer == NULL)
+	if (transfer == nullptr)
 		return (-ENOMEM);
 	request.type = QVN_USB_BULK;
 	request.endpoint = usb_pipeendpoint(pipe) | (pipe & USB_DIR_IN);
@@ -695,7 +760,7 @@ usb_bulk_msg(struct usb_device *dev, unsigned int pipe, void *data, int len, int
 	qvn_retake_lock(held);
 
 	qvn_usb_transfer_destroy(transfer);
-	if (actual_length != NULL)
+	if (actual_length != nullptr)
 		*actual_length = wait.actual;
 	return (qvn_errno_of_call(status));
 }
@@ -709,7 +774,7 @@ usb_altnum_to_altsetting(const struct usb_interface *intf, uint8_t alt_index)
 		if (intf->altsetting[i].desc.bAlternateSetting == alt_index)
 			return (&intf->altsetting[i]);
 	}
-	return (NULL);
+	return (nullptr);
 }
 
 struct usb_interface *
@@ -723,13 +788,24 @@ usb_ifnum_to_if(struct usb_device *dev, uint8_t iface_no)
 		if (intf->altsetting[0].desc.bInterfaceNumber == iface_no)
 			return (intf);
 	}
-	return (NULL);
+	return (nullptr);
+}
+
+/* As Linux: the interface names the setting in use, which usb_pipe_endpoint reads. */
+static void
+qvn_select_setting(struct usb_device *dev, uint8_t ifnum, uint8_t alternate)
+{
+	struct usb_interface *intf = usb_ifnum_to_if(dev, ifnum);
+	struct usb_host_interface *setting = intf == nullptr ? nullptr : usb_altnum_to_altsetting(intf, alternate);
+
+	if (setting != nullptr)
+		intf->cur_altsetting = setting;
 }
 
 int
 usb_endpoint_maxp(const struct usb_endpoint_descriptor *epd)
 {
-	return (le16_to_cpu(epd->wMaxPacketSize) & 0x7FF);
+	return (le16_to_cpu(epd->wMaxPacketSize) & QVN_MAXP_MASK);
 }
 
 int
@@ -753,7 +829,7 @@ usb_pipe_endpoint(struct usb_device *dev, unsigned int pipe)
 				return (&setting->endpoint[e]);
 		}
 	}
-	return (NULL);
+	return (nullptr);
 }
 
 int
@@ -761,7 +837,7 @@ usb_make_path(struct usb_device *dev, char *buf, size_t size)
 {
 	const int length = snprintf(buf, size, "usb-qvn-%d", dev->devnum);
 
-	return (length < (int)size ? length : -1);
+	return (length >= 0 && (size_t)length < size ? length : -1);
 }
 
 int
@@ -783,16 +859,16 @@ usb_reset_configuration(struct usb_device *dev)
 int
 usb_string(struct usb_device *dev, int index, char *buf, size_t size)
 {
-	uint8_t descriptor[255];
+	uint8_t descriptor[QVN_DESCRIPTOR_BYTES];
 	int length;
 	size_t out = 0;
 	int i;
 
-	if (buf == NULL || size == 0 || index <= 0 || index > 255)
+	if (buf == nullptr || size == 0 || index <= 0 || index > UINT8_MAX)
 		return (-EINVAL);
 	buf[0] = 0;
 	length = usb_control_msg(dev, usb_rcvctrlpipe(dev, 0), USB_REQ_GET_DESCRIPTOR, USB_DIR_IN,
-	    (USB_DT_STRING << 8) | index, 0x0409, descriptor, sizeof(descriptor), 1000);
+	    (USB_DT_STRING << 8) | index, QVN_LANGUAGE_EN_US, descriptor, sizeof(descriptor), QVN_STRING_TIMEOUT_MS);
 	if (length < 0)
 		return (length);
 	if (length < 2 || descriptor[1] != USB_DT_STRING)
@@ -808,7 +884,7 @@ usb_string(struct usb_device *dev, int index, char *buf, size_t size)
 void *
 usb_buffer_alloc(struct usb_device *dev, uint32_t size, uint16_t mem_flags, dma_addr_t *dma_addr)
 {
-	if (dma_addr != NULL)
+	if (dma_addr != nullptr)
 		*dma_addr = 0;
 	return (kzalloc(size, mem_flags));
 }
