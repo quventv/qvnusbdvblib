@@ -83,7 +83,7 @@ endfunction()
 if(BUILD_TESTING)
     qvn_cases(transport qvnusbdvb_transport_tests
         control_round_trip short_read silent_control_times_out completions_on_their_own_thread resubmission_keeps_order
-        blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal identical_warnings_are_written_five_times_a_window a_held_count_outlives_the_forgetting_of_ended_windows kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer
+        blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal identical_warnings_are_written_five_times_a_window a_held_count_outlives_the_forgetting_of_ended_windows kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer an_alternate_setting_reaches_the_device
         endpoint_stall removal_and_return destruction_with_transfers_under_way released_inside_its_completion
         isochronous_packets many_threads libusb_refuses_an_absent_device)
     qvn_cases(bring_up qvnusbdvb_bring_up_tests
@@ -100,7 +100,7 @@ if(BUILD_TESTING)
         a_device_attached_before_the_watch_is_told_as_it_left_with_its_serial a_device_that_leaves_is_told_as_it_arrived
         a_device_nobody_claims_is_never_told a_device_that_leaves_without_arriving_is_not_told
         a_device_that_arrives_again_replaces_the_one_remembered two_devices_on_one_bus_are_remembered_apart
-        a_line_that_cannot_be_told_does_not_lose_the_device)
+        a_line_that_cannot_be_told_does_not_lose_the_device a_departure_that_cannot_be_told_is_told_again)
     qvn_cases(firmware qvnusbdvb_firmware_tests
         reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
         the_loader_follows_the_log_level the_log_names_a_file_and_never_its_folder)
@@ -113,7 +113,10 @@ if(BUILD_TESTING)
         stream_close_reasons client_that_leaves silent_connections socket_files a_socket_is_named_without_its_folder a_run_that_cannot_wait
         versions_of_the_protocol capabilities_of_the_tuner capabilities_tell_where_the_device_is capabilities_a_driver_does_not_give cable_carriers
         cable_is_for_version_three_and_a_cable_tuner quality_of_reception quality_is_not_told_to_version_two
-        carrier_of_the_demodulator carrier_is_not_told_to_version_two delivery_table_and_peer_protocol)
+        carrier_of_the_demodulator carrier_is_not_told_to_version_two delivery_table_and_peer_protocol
+        overflows_of_the_driver_are_counted bytes_nobody_receives_are_counted_apart a_read_that_is_early_changes_nothing_and_a_removed_one_ends
+        a_tune_that_finds_the_device_gone_says_so a_refused_retune_stops_the_tuner requests_written_together_or_apart_are_each_answered
+        a_control_client_that_does_not_read_is_dropped)
     add_subdirectory(tests/architecture)
 endif()
 
@@ -275,10 +278,13 @@ if(BUILD_TESTING)
     string(REPLACE "." "\\." version_pattern "${PROJECT_VERSION}")
     add_test(NAME version_is_the_one_of_the_project COMMAND qvnusbdvb --version)
     set_tests_properties(version_is_the_one_of_the_project PROPERTIES PASS_REGULAR_EXPRESSION "^qvnusbdvb ${version_pattern}\n" TIMEOUT 30)
-    add_test(NAME probe_usage COMMAND qvnusbdvb probe --log loud)
-    set_tests_properties(probe_usage PROPERTIES WILL_FAIL TRUE TIMEOUT 30)
-    add_test(NAME probe_refuses_a_missing_firmware_folder COMMAND qvnusbdvb probe --firmware ${CMAKE_BINARY_DIR}/nowhere)
-    set_tests_properties(probe_refuses_a_missing_firmware_folder PROPERTIES WILL_FAIL TRUE TIMEOUT 30)
+    add_test(NAME probe_usage
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> "-DLINE=probe --log loud" -P ${CMAKE_SOURCE_DIR}/cmake/RefuseCommandLine.cmake)
+    add_test(NAME probe_refuses_a_missing_firmware_folder
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> "-DLINE=probe --firmware nowhere-to-be-found" -P ${CMAKE_SOURCE_DIR}/cmake/RefuseCommandLine.cmake)
+    add_test(NAME command_lines_it_cannot_serve_are_refused
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -P ${CMAKE_SOURCE_DIR}/cmake/RefuseCommandLine.cmake)
+    set_tests_properties(probe_usage probe_refuses_a_missing_firmware_folder command_lines_it_cannot_serve_are_refused PROPERTIES TIMEOUT 30)
     add_test(NAME probe_refuses_a_firmware_path_it_cannot_search
         COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:qvnusbdvb> -DWORK=${CMAKE_BINARY_DIR}/closed_firmware -P ${CMAKE_SOURCE_DIR}/cmake/RefuseUnreadableFirmware.cmake)
     set_tests_properties(probe_refuses_a_firmware_path_it_cannot_search PROPERTIES TIMEOUT 30)

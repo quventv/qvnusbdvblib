@@ -38,7 +38,15 @@ std::jthread qvn::watch_parent(const Log& log, pid_t parent, std::function<void(
         }
         while (!ended && !stop.stop_requested()) {
             struct kevent event{};
-            ended = ::kevent(queue, nullptr, 0, &event, 1, &watch_patience) > 0;
+            const int seen = ::kevent(queue, nullptr, 0, &event, 1, &watch_patience);
+            const int error = errno;
+            // A wait that fails would only spin.
+            const bool failed = seen < 0 && error != EINTR;
+            if (failed) {
+                log.write(LogLevel::error, "the wait for the supervising process failed, so this one ends: {}",
+                    std::system_category().message(error));
+            }
+            ended = seen > 0 || failed;
         }
         if (queue >= 0) {
             ::close(queue);

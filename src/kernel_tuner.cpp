@@ -208,7 +208,7 @@ std::expected<bridge::TunerData, bridge::TunerError> KernelTuner::read(std::span
     bool overflowed = false;
     const qvn_dvb_result result = qvn_tuner_read(_tuner, buffer.data(), buffer.size(), &data.length, &overflowed);
     if (result != QVN_DVB_OK) {
-        return std::unexpected(error_of(result));
+        return std::unexpected(present() ? error_of(result) : bridge::TunerError::removed);
     }
     data.overflowed = overflowed;
     return data;

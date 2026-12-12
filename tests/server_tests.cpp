@@ -51,6 +51,7 @@ public:
     std::atomic<int> signal_error = -1;
     std::atomic<int> tune_error = -1;
     std::atomic<int> read_error = -1;
+    std::atomic<bool> overflowing = false;
     std::atomic<std::size_t> chunk = 188 * 10;
     std::atomic<bool> streaming = false;
     std::atomic<std::uint32_t> tuned_hz = 0;
@@ -142,7 +143,7 @@ public:
             buffer[index] = static_cast<std::uint8_t>(_counter++ % 251);
         }
         read_bytes += length;
-        return qvn::bridge::TunerData{length, false};
+        return qvn::bridge::TunerData{length, overflowing.load()};
     }
 
     void stop() override
@@ -529,6 +530,92 @@ void reading_that_fails()
     check(ask(*control, tune_message()).value("ok", false), "a new tune to be accepted");
 }
 
+void overflows_of_the_driver_are_counted()
+{
+    Running running;
+    const auto control = running.open("control");
+    const auto status = [&] { return ask(*control, {{"command", "status"}}); };
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(control->receive_until("state", "locked").has_value(), "the lock");
+    check(status().value("overflows", -1) == 0, "no overflow while the driver keeps up");
+    running.tuner.overflowing = true;
+    check(eventually([&] { return status().value("overflows", 0) > 0; }), "the overflows of the driver to be counted");
+    check(status().value("state", std::string()) == "locked", "an overflow to leave the lock");
+}
+
+void bytes_nobody_receives_are_counted_apart()
+{
+    Running running;
+    const auto control = running.open("control");
+    const auto status = [&] { return ask(*control, {{"command", "status"}}); };
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(eventually([&] { return status().value("discarded_bytes", 0ULL) > 0; }), "bytes with no stream client to be discarded");
+    check(status().value("stream_bytes", 1ULL) == 0, "and none to be counted as streamed");
+}
+
+void a_read_that_is_early_changes_nothing_and_a_removed_one_ends()
+{
+    Running running;
+    running.tuner.read_error = static_cast<int>(TunerError::not_ready);
+    const auto control = running.open("control");
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(control->receive_until("state", "locked").has_value(), "an early read to leave the lock to the status");
+    check(running.tuner.stops == 0, "without stopping the tuner");
+    running.tuner.read_error = static_cast<int>(TunerError::removed);
+    check(control->receive_until("state", "removed").has_value(), "a read that finds the device gone to say so");
+}
+
+void a_tune_that_finds_the_device_gone_says_so()
+{
+    Running running;
+    const auto control = running.open("control");
+    running.tuner.tune_error = static_cast<int>(TunerError::removed);
+    check(ask(*control, tune_message()).value("error", std::string()) == "device.removed", "the removal in the answer");
+    check(ask(*control, {{"command", "info"}}).value("state", std::string()) == "removed", "the removal to be kept");
+}
+
+void a_refused_retune_stops_the_tuner()
+{
+    Running running;
+    const auto control = running.open("control");
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(control->receive_until("state", "locked").has_value(), "the lock");
+    running.tuner.tune_error = static_cast<int>(TunerError::failed);
+    check(ask(*control, tune_message(522'000'000)).value("error", std::string()) == "tune.failed", "the refusal");
+    check(running.tuner.stops == 1 && !running.tuner.streaming, "the carrier of before not to be left running");
+    check(ask(*control, {{"command", "status"}}).value("state", std::string()) == "failed", "a failed state");
+}
+
+void requests_written_together_or_apart_are_each_answered()
+{
+    Running running;
+    BridgeClient control(running.folder.socket());
+    control.send_text("{\"protocol\":3,\"role\":\"control\"}\n{\"id\":1,\"command\":\"info\"}\n{\"id\":2,\"command\":\"status\"}\n");
+    const auto opened = control.receive();
+    const auto first = control.receive();
+    const auto second = control.receive();
+    check(opened && opened->value("ok", false), "the opening");
+    check(first && first->value("id", 0) == 1 && first->contains("name"), "the request sent with the opening");
+    check(second && second->value("id", 0) == 2 && second->contains("stream_bytes"), "and the one after it, in order");
+    control.send_text("{\"id\":3,\"comm");
+    control.send_text("and\":\"status\"}\n");
+    const auto split = control.receive();
+    check(split && split->value("id", 0) == 3 && split->value("ok", false), "a request that arrives in two pieces");
+}
+
+void a_control_client_that_does_not_read_is_dropped()
+{
+    Running running;
+    auto control = running.open("control");
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    for (int request = 0; request < 5'000 && running.tuner.stops == 0; ++request) {
+        control->send(json{{"command", "info"}});
+    }
+    check(eventually([&] { return running.tuner.stops == 1; }), "the tuner of a client that does not read to stop");
+    const auto again = running.open("control");
+    check(ask(*again, {{"command", "status"}}).value("state", std::string()) == "idle", "the next client to be served");
+}
+
 void slow_stream_client()
 {
     Running running(5s, 128U * 1024U);
@@ -591,7 +678,7 @@ void silent_connections()
     for (int index = 0; index < 4; ++index) {
         silent.push_back(std::make_unique<BridgeClient>(running.folder.socket()));
     }
-    std::this_thread::sleep_for(100ms);
+    // Accepted in order, so the fifth meets four taken places.
     BridgeClient fifth(running.folder.socket());
     check(fifth.closed_by_server(2s), "a fifth connection to be refused while four say nothing");
     for (const auto& client : silent) {
@@ -990,6 +1077,13 @@ int main(int argc, char* argv[])
         {"a_supervised_server_ends_with_an_idle_device", a_supervised_server_ends_with_an_idle_device},
         {"only_what_the_tuner_receives", only_what_the_tuner_receives},
         {"passing_and_lasting_status_faults", passing_and_lasting_status_faults},
+        {"overflows_of_the_driver_are_counted", overflows_of_the_driver_are_counted},
+        {"bytes_nobody_receives_are_counted_apart", bytes_nobody_receives_are_counted_apart},
+        {"a_read_that_is_early_changes_nothing_and_a_removed_one_ends", a_read_that_is_early_changes_nothing_and_a_removed_one_ends},
+        {"a_tune_that_finds_the_device_gone_says_so", a_tune_that_finds_the_device_gone_says_so},
+        {"a_refused_retune_stops_the_tuner", a_refused_retune_stops_the_tuner},
+        {"requests_written_together_or_apart_are_each_answered", requests_written_together_or_apart_are_each_answered},
+        {"a_control_client_that_does_not_read_is_dropped", a_control_client_that_does_not_read_is_dropped},
         {"slow_stream_client", slow_stream_client},
         {"stream_close_reasons", stream_close_reasons},
         {"client_that_leaves", client_that_leaves},

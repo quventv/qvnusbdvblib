@@ -53,6 +53,10 @@ void reads_a_file()
     const FirmwareDirectory directory(quiet, folder.firmware());
     const auto content = directory.read("chip.fw");
     check(content && *content == std::vector<std::uint8_t>{0x10, 0x00, 0x7F}, "the bytes of the file, zero included");
+    folder.write("firmware/largest.fw", "x");
+    std::filesystem::resize_file(folder.firmware() / "largest.fw", FirmwareDirectory::largest_file);
+    const auto largest = directory.read("largest.fw");
+    check(largest && largest->size() == FirmwareDirectory::largest_file, "a file of the largest size to be read whole");
 }
 
 void refuses_names_that_leave_the_folder()

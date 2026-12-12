@@ -69,11 +69,12 @@ qvn_usb_status UsbTransport::submit(const std::shared_ptr<Transfer>& transfer, c
             _log.write(LogLevel::warn, "submission of a transfer already under way");
             return QVN_USB_BUSY;
         }
+        // Held first: a failed allocation changes nothing.
+        _active.insert(transfer);
         transfer->_request = request;
         transfer->_timeout = timeout;
         transfer->_completion = std::move(completion);
         transfer->_state = Transfer::State::in_flight;
-        _active.insert(transfer);
     }
     const qvn_usb_status status = noted(start(*transfer));
     if (status != QVN_USB_OK) {

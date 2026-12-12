@@ -39,11 +39,15 @@ constexpr std::array<std::uint8_t, 8> write_setup{0x40, 0, 0, 0, 0, 0, 8, 0};
 class Counter final : public Peripheral {
 public:
     std::atomic<bool> silent = false;
+    std::atomic<bool> asked_for_control = false;
     std::atomic<std::uint32_t> shortfall = 0;
     std::vector<std::uint8_t> received;
 
     std::optional<Answer> answer(const qvn_usb_request& request) override
     {
+        if (request.type == QVN_USB_CONTROL) {
+            asked_for_control = true;
+        }
         if (silent) {
             return std::nullopt;
         }
@@ -390,7 +394,8 @@ void removal_and_return()
     qvn_usb_status control = QVN_USB_OK;
     {
         const std::jthread waiting([&] { control = transport->control(read_setup, data, 0ms, length); });
-        std::this_thread::sleep_for(20ms);
+        // Unplugged earlier, the control would be refused unwaited.
+        check(eventually([&] { return device.asked_for_control.load(); }), "the control to reach the device");
         transport->unplug();
     }
     check(control == QVN_USB_DISCONNECTED, "a control transfer waiting without a limit to end");
@@ -481,6 +486,16 @@ void many_threads()
 }
 
 /// All that can be shown of the libusb transport without a device.
+void an_alternate_setting_reaches_the_device()
+{
+    Counter device;
+    SimulatedTransport transport(quiet, device);
+    check(transport.alternate_of(0) == 0, "the first setting before any is chosen");
+    check(transport.set_interface(0, 1) == QVN_USB_OK && transport.alternate_of(0) == 1, "the chosen setting");
+    check(transport.set_interface(1, 2) == QVN_USB_OK && transport.alternate_of(1) == 2 && transport.alternate_of(0) == 1,
+          "each interface to keep its own");
+}
+
 void libusb_refuses_an_absent_device()
 {
     // No bus has 255 devices, so nothing sits here.
@@ -511,6 +526,7 @@ int main(int argc, char* argv[])
         {"released_inside_its_completion", released_inside_its_completion},
         {"isochronous_packets", isochronous_packets},
         {"many_threads", many_threads},
+        {"an_alternate_setting_reaches_the_device", an_alternate_setting_reaches_the_device},
         {"libusb_refuses_an_absent_device", libusb_refuses_an_absent_device},
     });
 }

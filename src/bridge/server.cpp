@@ -860,6 +860,10 @@ private:
         const auto tuned = _server._tuner.tune(*request);
         if (!tuned) {
             const bool removed = tuned.error() == TunerError::removed;
+            // A refused retune leaves no tuner running.
+            if (session.tuned()) {
+                _server._tuner.stop();
+            }
             session.state = removed ? State::removed : State::failed;
             return answer(removed ? "device.removed" : "tune.failed");
         }

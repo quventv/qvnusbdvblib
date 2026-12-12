@@ -340,6 +340,27 @@ void a_line_that_cannot_be_told_does_not_lose_the_device()
     check(serials == std::vector<std::string>{"KEPT"}, "the device whose arrival could not be told to be told as it left, with its serial number");
 }
 
+void a_departure_that_cannot_be_told_is_told_again()
+{
+    int calls = 0;
+    std::vector<std::string> serials;
+    qvn::DepartureLedger ledger([](const UsbDevice& device) { return std::optional<ClaimedDevice>(ClaimedDevice{.device = device, .driver = "em28xx", .serial = "KEPT"}); },
+                                [&](qvn::UsbChange, const ClaimedDevice& claimed) {
+                                    if (++calls == 2) { throw std::runtime_error("the line cannot be written"); }
+                                    serials.push_back(claimed.serial.value_or(""));
+                                });
+    ledger(qvn::UsbChange::arrived, solo);
+    bool refused = false;
+    try {
+        ledger(qvn::UsbChange::left, solo);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    check(refused, "the failure of the line to reach the caller");
+    ledger(qvn::UsbChange::left, solo);
+    check(serials == std::vector<std::string>{"KEPT", "KEPT"}, "the device not to be forgotten before its departure is told");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[])
@@ -367,5 +388,6 @@ int main(int argc, char* argv[])
         {"a_device_that_arrives_again_replaces_the_one_remembered", a_device_that_arrives_again_replaces_the_one_remembered},
         {"two_devices_on_one_bus_are_remembered_apart", two_devices_on_one_bus_are_remembered_apart},
         {"a_line_that_cannot_be_told_does_not_lose_the_device", a_line_that_cannot_be_told_does_not_lose_the_device},
+        {"a_departure_that_cannot_be_told_is_told_again", a_departure_that_cannot_be_told_is_told_again},
     });
 }

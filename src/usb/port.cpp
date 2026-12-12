@@ -31,9 +31,15 @@ void qvn_usb_transfer_destroy(qvn_usb_transfer* transfer)
 qvn_usb_status qvn_usb_submit(qvn_usb_transport* transport, qvn_usb_transfer* transfer, const qvn_usb_request* request,
                               std::uint32_t timeout_ms, qvn_usb_done done, void* context)
 {
-    return qvn::transport_of(transport).submit(
-        transfer->value, *request, std::chrono::milliseconds(timeout_ms),
-        [done, context](qvn_usb_status status, std::uint32_t actual_length) { done(context, status, actual_length); });
+    // No exception may cross into the drivers' C code.
+    try {
+        return qvn::transport_of(transport).submit(
+            transfer->value, *request, std::chrono::milliseconds(timeout_ms),
+            [done, context](qvn_usb_status status, std::uint32_t actual_length) { done(context, status, actual_length); });
+    }
+    catch (const std::bad_alloc&) {
+        return QVN_USB_FAILED;
+    }
 }
 
 void qvn_usb_kill(qvn_usb_transport* transport, qvn_usb_transfer* transfer)
@@ -46,8 +52,13 @@ void qvn_usb_kill(qvn_usb_transport* transport, qvn_usb_transfer* transfer)
 qvn_usb_status qvn_usb_control(qvn_usb_transport* transport, const std::uint8_t setup[8], std::uint8_t* data,
                                std::uint16_t length, std::uint32_t timeout_ms, std::uint32_t* actual_length)
 {
-    return qvn::transport_of(transport).control(std::span<const std::uint8_t, 8>(setup, 8), std::span(data, length),
-                                                std::chrono::milliseconds(timeout_ms), *actual_length);
+    try {
+        return qvn::transport_of(transport).control(std::span<const std::uint8_t, 8>(setup, 8), std::span(data, length),
+                                                    std::chrono::milliseconds(timeout_ms), *actual_length);
+    }
+    catch (const std::bad_alloc&) {
+        return QVN_USB_FAILED;
+    }
 }
 
 qvn_usb_status qvn_usb_set_interface(qvn_usb_transport* transport, std::uint8_t interface_number, std::uint8_t alternate)

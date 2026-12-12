@@ -78,7 +78,9 @@ public:
     std::expected<std::vector<UsbEvent>, std::string> poll(std::chrono::milliseconds wait)
     {
         if (wait > std::chrono::milliseconds::zero()) {
-            timeval limit{.tv_sec = 0, .tv_usec = static_cast<suseconds_t>(std::chrono::duration_cast<std::chrono::microseconds>(wait).count())};
+            const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(wait);
+            timeval limit{.tv_sec = static_cast<time_t>(seconds.count()),
+                          .tv_usec = static_cast<suseconds_t>(std::chrono::microseconds(wait - seconds).count())};
             if (const int handled = libusb_handle_events_timeout_completed(_context, &limit, nullptr);
                 handled != LIBUSB_SUCCESS && handled != LIBUSB_ERROR_INTERRUPTED) {
                 return std::unexpected(libusb_strerror(handled));

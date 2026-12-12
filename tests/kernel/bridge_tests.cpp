@@ -76,11 +76,13 @@ void synchronous_bulk()
     const auto started = std::chrono::steady_clock::now();
     check(is(qvn_harness_bulk_read(rig.harness, stream_endpoint, data.data(), 188, 60, &actual), "ETIMEDOUT"), "silence to time out");
     check(actual == 0 && std::chrono::steady_clock::now() - started >= 60ms, "after the limit, with nothing");
+    const auto waiting = std::chrono::steady_clock::now();
     std::jthread leaving([&rig] {
         std::this_thread::sleep_for(50ms);
         rig.transport->unplug();
     });
     check(is(qvn_harness_bulk_read(rig.harness, stream_endpoint, data.data(), 188, 5000, &actual), "ENODEV"), "removal to end the wait");
+    check(std::chrono::steady_clock::now() - waiting >= 50ms, "a wait that was under way when the device left");
 }
 
 /// A device that answers a string request with whatever it is told to.

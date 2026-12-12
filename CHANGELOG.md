@@ -16,6 +16,11 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ### Fixed
 - End `watch --json` with a refusal and a line in the log when a line of its answer cannot be written, in place of ending the process without a word.
+- Stop the tuner when a tune asked while it is tuned is refused, so that the carrier of before is not left running while the server reports a failure.
+- Answer that the device is gone, and no longer that the read failed, when a read of the stream finds it removed.
+- End a supervised process with an error in the log when the wait for its supervisor fails, in place of spinning.
+- Answer a failure to the drivers, in place of ending the process, when the memory for a transfer cannot be had.
+- Give the wait for devices its seconds and microseconds apart, so that a wait of a second or more is not refused.
 
 ## [0.3.1] - 2026-12-12
 
