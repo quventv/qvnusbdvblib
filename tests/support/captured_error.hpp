@@ -30,11 +30,22 @@ namespace qvn::testing {
     if (kept < 0 || file < 0 || ::dup2(file, STDERR_FILENO) < 0) {
         return {};
     }
-    action();
-    std::fflush(stderr);
-    ::dup2(kept, STDERR_FILENO);
-    ::close(file);
-    ::close(kept);
+    // Restores standard error however the action ends.
+    struct Restore {
+        int kept;
+        int file;
+        ~Restore()
+        {
+            std::fflush(stderr);
+            ::dup2(kept, STDERR_FILENO);
+            ::close(file);
+            ::close(kept);
+        }
+    };
+    {
+        const Restore restore{kept, file};
+        action();
+    }
     std::ifstream written(capture);
     return std::string(std::istreambuf_iterator<char>(written), std::istreambuf_iterator<char>());
 }
