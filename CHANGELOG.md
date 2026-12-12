@@ -16,7 +16,7 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ### Fixed
 - Keep the alternate setting an interface was given as the one in use, so that a driver that looks up an endpoint finds those of that setting, where it saw the first setting of the interface.
-- Submit a URB again with more isochronous packets than at its first submission without writing past the packets kept for it.
+- Refuse a URB that names more isochronous packets than it was made for, or a negative count of them, where a submission after the first wrote past the packets kept for it.
 - Write a line in the log for each step at which the tuner could not be opened, for a device no interface of which its driver accepts and for a firmware that could not be asked for, which failed without one.
 - End `watch --json` with a refusal and a line in the log when a line of its answer cannot be written, in place of ending the process without a word.
 - Stop the tuner when a tune asked while it is tuned is refused, so that the carrier of before is not left running while the server reports a failure.
