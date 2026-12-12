@@ -39,11 +39,11 @@ static struct {
 	struct usb_driver *lh_first;
 } qvn_usb_drivers;
 
-/* What a URB needs from the transport; kept in hcpriv from its first submission to its release. */
+/* What a URB needs from the transport; kept in hcpriv from its allocation to its release. */
 struct qvn_urb {
 	struct qvn_usb_transfer *transfer;
 	struct qvn_usb_iso_packet *packets;
-	/* The packets the array holds. */
+	/* The packets the URB was made for, which bounds those a submission may name. */
 	int capacity;
 };
 
@@ -377,17 +377,25 @@ urb_destroy(struct kref *kref)
 struct urb *
 usb_alloc_urb(uint16_t iso_packets, uint16_t mem_flags)
 {
+	struct qvn_urb *state;
 	struct urb *urb;
 	size_t size;
 
 	if (ckd_mul(&size, (size_t)iso_packets, sizeof(urb->iso_frame_desc[0])) || ckd_add(&size, size, sizeof(*urb)))
 		return (nullptr);
 	urb = calloc(1, size);
-	if (urb != nullptr) {
-		kref_init(&urb->kref);
-		INIT_LIST_HEAD(&urb->anchor_list);
-		urb->number_of_packets = iso_packets;
+	state = kzalloc(sizeof(*state), GFP_KERNEL);
+	if (urb == nullptr || state == nullptr) {
+		printk(KERN_ERR "qvnusbdvb: no memory for a URB\n");
+		free(urb);
+		kfree(state);
+		return (nullptr);
 	}
+	kref_init(&urb->kref);
+	INIT_LIST_HEAD(&urb->anchor_list);
+	urb->number_of_packets = iso_packets;
+	state->capacity = iso_packets;
+	urb->hcpriv = state;
 	return (urb);
 }
 
@@ -526,37 +534,27 @@ qvn_urb_done(void *context, enum qvn_usb_status status, uint32_t actual_length)
 	kref_put(&urb->kref, urb_destroy);
 }
 
-/* The transport state of a URB, made at its first submission and grown when a later one names more packets. */
+/* The transport state of a URB, completed at its first submission. */
 static struct qvn_urb *
 qvn_state_of(struct urb *urb)
 {
 	struct qvn_urb *state = urb->hcpriv;
-	struct qvn_usb_iso_packet *packets;
 	size_t bytes;
 
+	/* An embedded URB holds what its first submission names. */
 	if (state == nullptr) {
 		state = kzalloc(sizeof(*state), GFP_KERNEL);
 		if (state == nullptr)
 			return (nullptr);
-		state->transfer = qvn_usb_transfer_create();
-		if (state->transfer == nullptr) {
-			kfree(state);
-			return (nullptr);
-		}
+		state->capacity = urb->number_of_packets;
 		urb->hcpriv = state;
 	}
-	if (state->packets != nullptr && urb->number_of_packets <= state->capacity)
-		return (state);
+	if (state->transfer == nullptr)
+		state->transfer = qvn_usb_transfer_create();
 	/* One spare, so that a URB without packets holds an array. */
-	if (ckd_mul(&bytes, (size_t)urb->number_of_packets + 1, sizeof(*packets)))
-		return (nullptr);
-	packets = kzalloc(bytes, GFP_KERNEL);
-	if (packets == nullptr)
-		return (nullptr);
-	kfree(state->packets);
-	state->packets = packets;
-	state->capacity = urb->number_of_packets;
-	return (state);
+	if (state->packets == nullptr && !ckd_mul(&bytes, (size_t)state->capacity + 1, sizeof(*state->packets)))
+		state->packets = kzalloc(bytes, GFP_KERNEL);
+	return (state->transfer == nullptr || state->packets == nullptr ? nullptr : state);
 }
 
 int
@@ -601,6 +599,10 @@ usb_submit_urb(struct urb *urb, uint16_t mem_flags)
 		printk(KERN_ERR "qvnusbdvb: no memory to submit a URB\n");
 		return (-ENOMEM);
 	}
+	if (urb->number_of_packets > state->capacity) {
+		printk(KERN_ERR "qvnusbdvb: a URB names more packets than it was made for\n");
+		return (-EINVAL);
+	}
 	for (i = 0; i < urb->number_of_packets; i++) {
 		state->packets[i].offset = urb->iso_frame_desc[i].offset;
 		state->packets[i].length = urb->iso_frame_desc[i].length;
@@ -635,6 +637,9 @@ usb_kill_urb(struct urb *urb)
 	if (urb == nullptr || urb->dev == nullptr || urb->hcpriv == nullptr)
 		return;
 	state = urb->hcpriv;
+	/* A URB never submitted has nothing to cancel. */
+	if (state->transfer == nullptr)
+		return;
 	atomic_lock();
 	urb->reject++;
 	atomic_unlock();
