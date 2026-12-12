@@ -80,25 +80,6 @@ std::vector<UsbDevice> at_place(std::span<const UsbDevice> devices, const UsbDev
     return found;
 }
 
-void DepartureLedger::operator()(UsbChange change, const UsbDevice& device)
-{
-    const std::pair place{device.bus, device.address};
-    switch (change) {
-    case UsbChange::arrived:
-        if (auto claimed = _claim(device)) {
-            _tell(change, _known.insert_or_assign(place, std::move(*claimed)).first->second);
-        }
-        return;
-    case UsbChange::left:
-        if (const auto kept = _known.find(place); kept != _known.end()) {
-            _tell(change, kept->second);
-            _known.erase(kept);
-        }
-        return;
-    }
-    std::unreachable();
-}
-
 std::string_view name_of(UsbChange change) noexcept
 {
     switch (change) {

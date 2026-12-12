@@ -96,7 +96,8 @@ if(BUILD_TESTING)
         a_serial_that_is_not_text_cannot_spoil_a_line a_device_that_is_not_attached_has_no_serial
         a_watch_that_is_stopped_at_once_tells_the_attached_devices_and_ends a_device_that_leaves_is_told_as_it_arrived
         a_device_nobody_claims_is_never_told a_device_that_leaves_without_arriving_is_not_told
-        a_device_that_arrives_again_replaces_the_one_remembered)
+        a_device_that_arrives_again_replaces_the_one_remembered two_devices_on_one_bus_are_remembered_apart
+        a_line_that_cannot_be_told_does_not_lose_the_device)
     qvn_cases(firmware qvnusbdvb_firmware_tests
         reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
         the_loader_follows_the_log_level the_log_names_a_file_and_never_its_folder)
@@ -168,7 +169,7 @@ foreach(part defs file func i2c i2c_mux idr mod_param radix section struct task 
 endforeach()
 # The shim still defines class_create with its old arguments.
 set_source_files_properties(${shim_sources} PROPERTIES COMPILE_DEFINITIONS QVN_SHIM_SOURCE)
-# Linux idioms such as container_of trip these checks, so only the files that use them go without.
+# Only the files that use container_of go without these checks.
 set(kernel_idiom_checks)
 if(QVN_SANITIZE MATCHES "undefined")
     set(kernel_idiom_checks -fno-sanitize=null,alignment,object-size)

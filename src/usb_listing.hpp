@@ -6,14 +6,15 @@
 
 #include "usb_bus.hpp"
 
+#include <concepts>
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <optional>
-#include <utility>
 #include <span>
+#include <utility>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace qvn {
@@ -58,21 +59,39 @@ private:
 
 /// Remembers the claimed devices that arrived, so that one that leaves is told as it arrived, with the serial number it had,
 /// which a device that is gone can no longer be asked for.
+/// @tparam Claim Takes a device that has arrived and gives what is told of it, or nothing when no driver claims it.
+/// @tparam Tell Takes a change and the claimed device it happened to.
+/// The two are template parameters, not `std::function`, so that a ledger neither allocates nor calls through a pointer, and a
+/// caller that passes a lambda keeps its type.
+template <std::invocable<const UsbDevice&> Claim, class Tell>
+    requires std::convertible_to<std::invoke_result_t<Claim, const UsbDevice&>, std::optional<ClaimedDevice>>
+        && std::invocable<Tell&, UsbChange, const ClaimedDevice&>
 class DepartureLedger final {
 public:
-    /// @param device A device that has arrived.
-    /// @return What is told of it, or nothing when no driver claims it.
-    using Claim = std::function<std::optional<ClaimedDevice>(const UsbDevice&)>;
-    /// Called for each claimed device that arrives or leaves.
-    using Tell = std::function<void(UsbChange, const ClaimedDevice&)>;
-
     DepartureLedger(Claim claim, Tell tell) : _claim(std::move(claim)), _tell(std::move(tell)) {}
 
     /// Handles one change of the bus: an arrival is claimed and told, a departure of a device that was told is told again, and
     /// a device nobody claimed, or one that was never seen, is left out.
     /// @param change What happened.
     /// @param device The device it happened to.
-    void operator()(UsbChange change, const UsbDevice& device);
+    void operator()(UsbChange change, const UsbDevice& device)
+    {
+        const std::pair place{device.bus, device.address};
+        switch (change) {
+        case UsbChange::arrived:
+            if (std::optional<ClaimedDevice> claimed = _claim(device)) {
+                _tell(change, _known.insert_or_assign(place, std::move(*claimed)).first->second);
+            }
+            return;
+        case UsbChange::left:
+            if (const auto kept = _known.find(place); kept != _known.end()) {
+                _tell(change, kept->second);
+                _known.erase(kept);
+            }
+            return;
+        }
+        std::unreachable();
+    }
 
 private:
     Claim _claim;

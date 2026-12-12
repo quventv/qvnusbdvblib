@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <optional>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -184,6 +185,44 @@ void a_device_that_arrives_again_replaces_the_one_remembered()
     check(told.size() == 3 && told[2].second.serial == "SECOND", "the departure to repeat the latest arrival at that place");
 }
 
+void two_devices_on_one_bus_are_remembered_apart()
+{
+    Told told;
+    qvn::DepartureLedger ledger(
+        [](const UsbDevice& device) {
+            return std::optional<ClaimedDevice>(ClaimedDevice{.device = device, .driver = "em28xx", .serial = device.address == solo.address ? "FIRST" : "SECOND"});
+        },
+        [&](qvn::UsbChange change, const ClaimedDevice& claimed) { told.emplace_back(change, claimed); });
+    ledger(qvn::UsbChange::arrived, solo);
+    ledger(qvn::UsbChange::arrived, other_port);
+    ledger(qvn::UsbChange::left, other_port);
+    check(told.size() == 3 && told[2].second.serial == "SECOND", "the device that left to be the second, with its own serial number");
+    ledger(qvn::UsbChange::left, solo);
+    check(told.size() == 4 && told[3].second.serial == "FIRST", "the first device to leave after the second, with its own serial number");
+    ledger(qvn::UsbChange::left, other_port);
+    check(told.size() == 4, "a device that left to be told once");
+}
+
+void a_line_that_cannot_be_told_does_not_lose_the_device()
+{
+    int calls = 0;
+    std::vector<std::string> serials;
+    qvn::DepartureLedger ledger([](const UsbDevice& device) { return std::optional<ClaimedDevice>(ClaimedDevice{.device = device, .driver = "em28xx", .serial = "KEPT"}); },
+                                [&](qvn::UsbChange, const ClaimedDevice& claimed) {
+                                    if (++calls == 1) { throw std::runtime_error("the line cannot be written"); }
+                                    serials.push_back(claimed.serial.value_or(""));
+                                });
+    bool refused = false;
+    try {
+        ledger(qvn::UsbChange::arrived, solo);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    check(refused, "the failure of the line to reach the caller, which ends the watch");
+    ledger(qvn::UsbChange::left, solo);
+    check(serials == std::vector<std::string>{"KEPT"}, "the device whose arrival could not be told to be told as it left, with its serial number");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[])
@@ -203,5 +242,7 @@ int main(int argc, char* argv[])
         {"a_device_nobody_claims_is_never_told", a_device_nobody_claims_is_never_told},
         {"a_device_that_leaves_without_arriving_is_not_told", a_device_that_leaves_without_arriving_is_not_told},
         {"a_device_that_arrives_again_replaces_the_one_remembered", a_device_that_arrives_again_replaces_the_one_remembered},
+        {"two_devices_on_one_bus_are_remembered_apart", two_devices_on_one_bus_are_remembered_apart},
+        {"a_line_that_cannot_be_told_does_not_lose_the_device", a_line_that_cannot_be_told_does_not_lose_the_device},
     });
 }
