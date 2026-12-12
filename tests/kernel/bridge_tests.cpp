@@ -153,6 +153,35 @@ void interrupt_interval_of_a_high_speed_device()
     check(qvn_harness_interrupt_interval(rig.harness, 20) == 32'768, "an exponent above 16 to be taken as 16, as Linux does");
 }
 
+void interface_index_below_zero()
+{
+    Rig rig;
+    check(qvn_harness_interfaces_below_zero(rig.harness) == 0, "a negative interface index to name no interface");
+}
+
+void negative_packet_count_is_refused()
+{
+    Rig rig;
+    check(is(qvn_harness_negative_packets(rig.harness), "EINVAL"), "a negative count of packets to be refused");
+}
+
+void resubmission_with_more_packets_is_refused()
+{
+    Rig rig(0);
+    int first = -1;
+    check(is(qvn_harness_resubmit_packets(rig.harness, 2, 8, &first), "EINVAL"), "more packets than the URB was made for to be refused");
+    check(first == 0, "the first submission to be accepted");
+    check(qvn_harness_resubmit_packets(rig.harness, 8, 2, &first) == 0, "fewer packets than the URB was made for to be accepted");
+}
+
+void endpoint_of_the_selected_setting_is_found()
+{
+    Rig rig;
+    qvn_usb_transport* const transport = qvn::handle_of(*rig.transport);
+    check(qvn_harness_endpoint_after_selecting(transport, 0) == 0, "the first setting to hold no endpoint");
+    check(qvn_harness_endpoint_after_selecting(transport, 1) == 1, "the endpoint of the selected setting to be found");
+}
+
 void control_faults()
 {
     Rig rig;
@@ -380,6 +409,10 @@ int main(int argc, char* argv[])
         {"registers", started(registers)},
         {"control_urb_whose_setup_states_another_length", started(control_urb_whose_setup_states_another_length)},
         {"interrupt_interval_of_a_high_speed_device", started(interrupt_interval_of_a_high_speed_device)},
+        {"interface_index_below_zero", started(interface_index_below_zero)},
+        {"negative_packet_count_is_refused", started(negative_packet_count_is_refused)},
+        {"resubmission_with_more_packets_is_refused", started(resubmission_with_more_packets_is_refused)},
+        {"endpoint_of_the_selected_setting_is_found", started(endpoint_of_the_selected_setting_is_found)},
         {"control_faults", started(control_faults)},
         {"bulk_stream", started(bulk_stream)},
         {"isochronous_stream", started(isochronous_stream)},

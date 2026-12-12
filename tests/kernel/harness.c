@@ -259,6 +259,95 @@ qvn_harness_attach_chips(struct qvn_harness *harness, int *init_result)
 	return (reached);
 }
 
+int
+qvn_harness_interfaces_below_zero(struct qvn_harness *harness)
+{
+	return ((qvn_usb_node_interface(harness->node, -1) != NULL) + (qvn_usb_node_interface(harness->node, INT_MIN) != NULL));
+}
+
+int
+qvn_harness_resubmit_packets(struct qvn_harness *harness, int allocated, int again, int *first)
+{
+	struct usb_device *udev = interface_to_usbdev(harness->dev.intf);
+	uint8_t *data = kzalloc((size_t)allocated * QVN_ISOC_PACKET_SIZE, GFP_KERNEL);
+	struct urb *urb = usb_alloc_urb(allocated, GFP_KERNEL);
+	struct completion done;
+	int second = -ENOMEM;
+	int i;
+
+	if (data != NULL && urb != NULL) {
+		init_completion(&done);
+		urb->dev = udev;
+		urb->pipe = usb_rcvisocpipe(udev, QVN_STREAM_ENDPOINT & 0x0F);
+		urb->transfer_buffer = data;
+		urb->transfer_buffer_length = allocated * QVN_ISOC_PACKET_SIZE;
+		urb->complete = qvn_harness_control_done;
+		urb->context = &done;
+		for (i = 0; i < allocated; i++) {
+			urb->iso_frame_desc[i].offset = i * QVN_ISOC_PACKET_SIZE;
+			urb->iso_frame_desc[i].length = QVN_ISOC_PACKET_SIZE;
+		}
+		*first = usb_submit_urb(urb, GFP_KERNEL);
+		usb_kill_urb(urb);
+		urb->number_of_packets = again;
+		second = usb_submit_urb(urb, GFP_KERNEL);
+		if (second == 0)
+			usb_kill_urb(urb);
+	}
+	usb_free_urb(urb);
+	kfree(data);
+	return (second);
+}
+
+int
+qvn_harness_negative_packets(struct qvn_harness *harness)
+{
+	struct usb_device *udev = interface_to_usbdev(harness->dev.intf);
+	uint8_t setup[8] = { USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE, 0, 0, 0, 0, 0, 1, 0 };
+	uint8_t data[1];
+	struct completion done;
+	struct urb *urb = usb_alloc_urb(0, GFP_KERNEL);
+	int status;
+
+	if (urb == NULL)
+		return (-ENOMEM);
+	init_completion(&done);
+	usb_fill_control_urb(urb, udev, usb_rcvctrlpipe(udev, 0), setup, data, sizeof(data), qvn_harness_control_done, &done);
+	urb->number_of_packets = -1;
+	status = usb_submit_urb(urb, GFP_KERNEL);
+	if (status == 0)
+		usb_kill_urb(urb);
+	usb_free_urb(urb);
+	return (status);
+}
+
+int
+qvn_harness_endpoint_after_selecting(struct qvn_usb_transport *transport, uint8_t alternate)
+{
+	const struct qvn_usb_description description = {
+		.speed = QVN_USB_SPEED_HIGH,
+		.alternate_count = 2,
+		.alternates = {
+			{ .interface_number = 0, .alternate = 0 },
+			{ .interface_number = 0, .alternate = 1, .endpoint_count = 1,
+			    .endpoints = { { .address = QVN_STREAM_ENDPOINT, .attributes = USB_ENDPOINT_XFER_ISOC,
+			        .max_packet_size = QVN_ISOC_PACKET_SIZE, .interval = 1 } } },
+		},
+	};
+	struct qvn_usb_node *node = qvn_usb_node_create(transport, &description);
+	struct usb_device *udev;
+	int result;
+
+	if (node == NULL)
+		return (-ENOMEM);
+	udev = qvn_usb_node_device(node);
+	result = usb_set_interface(udev, 0, alternate);
+	if (result == 0)
+		result = usb_pipe_endpoint(udev, usb_rcvisocpipe(udev, QVN_STREAM_ENDPOINT & 0x0F)) != NULL;
+	qvn_usb_node_destroy(node);
+	return (result);
+}
+
 /* webcamd defines EREMOTEIO as EIO, so a driver's EREMOTEIO is reported as EIO. */
 const char *
 qvn_harness_errno(int error)

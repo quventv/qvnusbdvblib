@@ -101,6 +101,30 @@ int qvn_harness_clear_stream_halt(struct qvn_harness *harness);
  */
 enum qvn_attach qvn_harness_attach_chips(struct qvn_harness *harness, int *init_result);
 
+/** @return How many of two negative interface indices, one of them the lowest an int holds, name an interface. */
+int qvn_harness_interfaces_below_zero(struct qvn_harness *harness);
+
+/**
+ * Submits an isochronous URB, cancels it and submits it again naming another count of packets.
+ *
+ * @param harness The harness, of the isochronous kind.
+ * @param allocated The packets the URB is made for.
+ * @param again The packets the second submission names.
+ * @param first Receives what the first submission answered.
+ * @return What the second submission answered.
+ */
+int qvn_harness_resubmit_packets(struct qvn_harness *harness, int allocated, int again, int *first);
+
+/** @return What usb_submit_urb answers to a control URB that names a negative count of packets. */
+int qvn_harness_negative_packets(struct qvn_harness *harness);
+
+/**
+ * Makes a device whose second setting alone holds an endpoint, and selects a setting with usb_set_interface.
+ *
+ * @return 1 when usb_pipe_endpoint then finds the endpoint, 0 when it does not, or the errno of the selection.
+ */
+int qvn_harness_endpoint_after_selecting(struct qvn_usb_transport *transport, uint8_t alternate);
+
 /** @return The name of an errno value of the hosted drivers, "0" for success, or "?". */
 const char *qvn_harness_errno(int error);
 

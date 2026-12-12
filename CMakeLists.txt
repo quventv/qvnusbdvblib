@@ -248,6 +248,7 @@ if(BUILD_TESTING)
     qvn_cases(probe qvnusbdvb_tests claims_solohd claims_every_family two_drivers_claim_one_identifier ignores_strangers empty_bus silent_demodulator failing_demodulator
         unknown_demodulator demodulator_alone both_chips a_refusal_is_explained)
     qvn_cases(bridge qvnusbdvb_bridge_tests registers control_urb_whose_setup_states_another_length interrupt_interval_of_a_high_speed_device control_faults bulk_stream isochronous_stream silent_stream_stops
+        interface_index_below_zero negative_packet_count_is_refused resubmission_with_more_packets_is_refused endpoint_of_the_selected_setting_is_found
         stalled_stream_recovers control_read_under_a_lock_while_streaming removed_while_streaming
         chips_behind_a_removed_device sound_firmware damaged_firmware
         missing_firmware no_firmware_folder truncated_firmware firmware_that_is_a_folder
