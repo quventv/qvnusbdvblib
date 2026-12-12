@@ -20,10 +20,13 @@ unsigned long PAGE_SIZE;
 unsigned long PAGE_MASK;
 unsigned char PAGE_SHIFT;
 
+/* The longest line the kernel side writes at once; the rest of a longer one is dropped. */
+constexpr size_t QVN_MESSAGE_BYTES = 512;
+
 void
 qvn_kernel_start(const char *firmware_directory)
 {
-	static int started;
+	static bool started;
 
 	if (started)
 		return;
@@ -38,7 +41,7 @@ qvn_kernel_start(const char *firmware_directory)
 	linux_parm();
 	linux_init();
 	linux_late();
-	started = 1;
+	started = true;
 }
 
 /* Drivers and callers share one address space. */
@@ -78,7 +81,7 @@ check_signal(void)
 struct cdev_handle *
 get_current_cdev_handle(void)
 {
-	return (NULL);
+	return (nullptr);
 }
 
 /* There is no device node to poll. */
@@ -90,7 +93,7 @@ poll_wakeup_internal(void)
 int
 qvn_printk(const char *format, ...)
 {
-	char line[512];
+	char line[QVN_MESSAGE_BYTES];
 	va_list arguments;
 	int length;
 

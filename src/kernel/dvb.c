@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* The calls a Linux program makes on the frontend, demux and DVR files, over webcamd's file layer. */
 
+#include <stdckdint.h>
+
 #include <qvnusbdvb/dvb.h>
 
 #include <cuse.h>
@@ -13,16 +15,18 @@
 typedef enum fe_status fe_status_t;
 
 /* How long closing the tuner waits for the thread of the frontend to end, in milliseconds. */
-#define QVN_FRONTEND_END_MS 5000
+constexpr int QVN_FRONTEND_END_MS = 5000;
 /* The size of a transport packet, and how many a stop discards at a time. */
-#define QVN_PACKET_SIZE 188
-#define QVN_DISCARD_PACKETS 32
+constexpr size_t QVN_PACKET_SIZE = 188;
+constexpr size_t QVN_DISCARD_PACKETS = 32;
 /* The statistics one measure reads: strength, noise ratio, error blocks and all blocks. */
-#define QVN_MEASURED_STATISTICS 4
+constexpr int QVN_MEASURED_STATISTICS = 4;
+/* The whole of a percentage. */
+constexpr uint64_t QVN_PERCENT = 100;
 
 /* The PID that asks a demux for every packet. */
-#define QVN_WHOLE_MULTIPLEX 0x2000
-#define QVN_FILE_FLAGS (CUSE_FFLAG_READ | CUSE_FFLAG_WRITE | CUSE_FFLAG_NONBLOCK)
+constexpr uint16_t QVN_WHOLE_MULTIPLEX = 0x2000;
+constexpr int QVN_FILE_FLAGS = CUSE_FFLAG_READ | CUSE_FFLAG_WRITE | CUSE_FFLAG_NONBLOCK;
 /* webcamd numbers a device file by its kind, then its adapter and index. */
 #define QVN_FIRST(kind) ((kind) * F_V4B_SUBDEV_MAX * F_V4B_SUBSUBDEV_MAX)
 
@@ -50,7 +54,7 @@ static const struct {
 	{ QVN_DELIVERY_DVBC, SYS_DVBC_ANNEX_A },
 };
 
-#define QVN_SYSTEM_COUNT (sizeof(qvn_systems) / sizeof(qvn_systems[0]))
+constexpr size_t QVN_SYSTEM_COUNT = sizeof(qvn_systems) / sizeof(qvn_systems[0]);
 
 static enum qvn_dvb_result
 qvn_result_of(int error)
@@ -71,6 +75,26 @@ qvn_control(struct cdev_handle *file, unsigned int command, void *argument)
 	return (linux_ioctl(file, QVN_FILE_FLAGS, command, argument));
 }
 
+/* Opens the device files and reads what the frontend says; answers the step that failed, or NULL. */
+static const char *
+qvn_tuner_attach(struct qvn_tuner *tuner, struct dvb_frontend_info *info, struct dtv_properties *listing)
+{
+	tuner->frontend = linux_open(QVN_FIRST(F_V4B_DVB_FRONTEND), O_RDWR | O_NONBLOCK);
+	if (tuner->frontend == nullptr)
+		return ("frontend");
+	tuner->demux = linux_open(QVN_FIRST(F_V4B_DVB_DEMUX), O_RDWR | O_NONBLOCK);
+	if (tuner->demux == nullptr)
+		return ("demux");
+	tuner->dvr = linux_open(QVN_FIRST(F_V4B_DVB_DVR), O_RDONLY | O_NONBLOCK);
+	if (tuner->dvr == nullptr)
+		return ("dvr");
+	if (qvn_control(tuner->frontend, FE_GET_INFO, info) != 0)
+		return ("frontend information");
+	if (qvn_control(tuner->frontend, FE_GET_PROPERTY, listing) != 0)
+		return ("delivery systems");
+	return (nullptr);
+}
+
 struct qvn_tuner *
 qvn_tuner_open(void)
 {
@@ -78,19 +102,19 @@ qvn_tuner_open(void)
 	struct dvb_frontend_info info = {};
 	struct dtv_property systems = { .cmd = DTV_ENUM_DELSYS };
 	struct dtv_properties listing = { .num = 1, .props = &systems };
+	const char *failed;
 	u32 i;
 	size_t row;
 
-	if (tuner == NULL)
-		return (NULL);
-	tuner->frontend = linux_open(QVN_FIRST(F_V4B_DVB_FRONTEND), O_RDWR | O_NONBLOCK);
-	tuner->demux = linux_open(QVN_FIRST(F_V4B_DVB_DEMUX), O_RDWR | O_NONBLOCK);
-	tuner->dvr = linux_open(QVN_FIRST(F_V4B_DVB_DVR), O_RDONLY | O_NONBLOCK);
-	if (tuner->frontend == NULL || tuner->demux == NULL || tuner->dvr == NULL ||
-	    qvn_control(tuner->frontend, FE_GET_INFO, &info) != 0 ||
-	    qvn_control(tuner->frontend, FE_GET_PROPERTY, &listing) != 0) {
+	if (tuner == nullptr) {
+		printk(KERN_ERR "qvnusbdvb: no memory for the tuner\n");
+		return (nullptr);
+	}
+	failed = qvn_tuner_attach(tuner, &info, &listing);
+	if (failed != nullptr) {
+		printk(KERN_ERR "qvnusbdvb: the tuner could not be opened at its %s\n", failed);
 		qvn_tuner_close(tuner);
-		return (NULL);
+		return (nullptr);
 	}
 	strlcpy(tuner->name, info.name, sizeof(tuner->name));
 	tuner->capabilities = (struct qvn_capabilities){
@@ -113,7 +137,7 @@ qvn_tuner_open(void)
 void
 qvn_tuner_close(struct qvn_tuner *tuner)
 {
-	if (tuner == NULL)
+	if (tuner == nullptr)
 		return;
 	linux_close(tuner->dvr);
 	linux_close(tuner->demux);
@@ -147,7 +171,7 @@ qvn_tuner_capabilities(const struct qvn_tuner *tuner, struct qvn_capabilities *c
 }
 
 /* The most properties one tuning sets. */
-#define QVN_TUNE_PROPERTIES 12
+constexpr uint32_t QVN_TUNE_PROPERTIES = 12;
 
 /* The properties of one tuning, with the count and whether one did not fit. */
 struct qvn_properties {
@@ -203,7 +227,7 @@ qvn_tune(struct qvn_tuner *tuner, struct qvn_properties *list)
 	int error;
 
 	if (list->overflowed) {
-		printk(KERN_ERR "qvnusbdvb: a tuning has more than %d properties\n", QVN_TUNE_PROPERTIES);
+		printk(KERN_ERR "qvnusbdvb: a tuning has more than %u properties\n", QVN_TUNE_PROPERTIES);
 		return (QVN_DVB_FAILED);
 	}
 	qvn_tuner_stop(tuner);
@@ -223,7 +247,7 @@ qvn_tuner_tune_terrestrial(struct qvn_tuner *tuner, enum qvn_delivery delivery, 
 	qvn_begin(&list, delivery, frequency_hz);
 	qvn_add(&list, DTV_BANDWIDTH_HZ, bandwidth_hz);
 	/* DTV_CLEAR leaves no pipe named, which is the demodulator's own choice. */
-	if (plp != NULL)
+	if (plp != nullptr)
 		qvn_add(&list, DTV_STREAM_ID, *plp);
 	qvn_add(&list, DTV_TUNE, 0);
 	return (qvn_tune(tuner, &list));
@@ -243,6 +267,7 @@ qvn_tuner_tune_cable(struct qvn_tuner *tuner, uint32_t frequency_hz, uint32_t sy
 	qvn_add(&list, DTV_TUNE, 0);
 	return (qvn_tune(tuner, &list));
 }
+
 enum qvn_dvb_result
 qvn_tuner_signal(struct qvn_tuner *tuner, enum qvn_signal *signal)
 {
@@ -256,7 +281,7 @@ qvn_tuner_signal(struct qvn_tuner *tuner, enum qvn_signal *signal)
 	 * After a failed start dvb-core answers FE_READ_STATUS with "no signal", so the demodulator is asked
 	 * first whether it runs at all.
 	 */
-	if (frontend->ops.read_status != NULL)
+	if (frontend->ops.read_status != nullptr)
 		error = frontend->ops.read_status(frontend, &status);
 	if (error == 0)
 		error = qvn_control(tuner->frontend, FE_READ_STATUS, &status);
@@ -302,10 +327,15 @@ qvn_quality(struct qvn_tuner *tuner, const struct dtv_property *errors, const st
 	if (tuner->blocks_known && all_blocks > tuner->blocks_total && error_blocks >= tuner->blocks_error) {
 		uint64_t blocks = all_blocks - tuner->blocks_total;
 		uint64_t bad = error_blocks - tuner->blocks_error;
+		uint64_t scaled;
 
 		if (bad > blocks)
 			bad = blocks;
-		measures->quality_percent = (uint8_t)(100 - (bad * 100 + blocks / 2) / blocks);
+		/* Counts too large to scale are compared per hundredth of the blocks. */
+		if (ckd_mul(&scaled, bad, QVN_PERCENT) || ckd_add(&scaled, scaled, blocks / 2))
+			measures->quality_percent = (uint8_t)(QVN_PERCENT - bad / (blocks / QVN_PERCENT));
+		else
+			measures->quality_percent = (uint8_t)(QVN_PERCENT - scaled / blocks);
 		measures->has_quality = true;
 	}
 	tuner->blocks_known = true;
@@ -333,6 +363,7 @@ qvn_tuner_measures(struct qvn_tuner *tuner, struct qvn_measures *measures)
 	}
 	return (qvn_result_of(error));
 }
+
 enum qvn_dvb_result
 qvn_tuner_read(struct qvn_tuner *tuner, uint8_t *data, size_t capacity, size_t *length, bool *overflowed)
 {
@@ -360,7 +391,7 @@ qvn_tuner_stop(struct qvn_tuner *tuner)
 	ssize_t count;
 
 	/* Stopping an idle demux is not an error worth reporting. */
-	qvn_control(tuner->demux, DMX_STOP, NULL);
+	qvn_control(tuner->demux, DMX_STOP, nullptr);
 	/* dvb-core keeps what was not read, which would reach the reader of the next multiplex. */
 	do
 		count = linux_read(tuner->dvr, QVN_FILE_FLAGS, unread, sizeof(unread));
