@@ -126,22 +126,11 @@ signal" in both cases, so the demodulator is also asked directly whether it runs
 connection for JSON requests and events and a stream connection for the transport packets. The contract
 is in [the bridge protocol](bridge-protocol.md).
 
-The process does not watch for a removed device to return, although binding the returned one works.
+A serving process does not take back a removed device that returns; `watch --json` reports its arrival, and a new `serve` binds it.
 
 ## What the tests run
 
-| Cases | What they run | Conditions covered |
-|---|---|---|
-| 16 transport | the common rules on the simulated device | short reads, time limits, stall, kill against resubmission, removal and return |
-| 4 bring-up | following a device that loads its firmware and appears again | a second tuner already attached, a bounded wait |
-| 5 firmware | the firmware folder | names with folders, empty, oversized and absent files, the log level |
-| 21 server | the socket protocol with a scripted tuner | malformed and oversized messages, second clients, slow and vanishing clients, socket files, a wait that fails, signal measures, removal while idle, a tuner without DVB-T2 |
-| 11 probe | the device tables, and `si2168` with `si2157` on a scripted I2C bus | one device of each family, identifiers two drivers claim, silent, failing, unknown and absent chips, the driver's message about a refusal |
-| 18 bridge | `em28xx` register, I2C and URB code | streaming, stall, removal, blocking calls under a lock, firmware sound, damaged, missing, truncated, answers of both chips damaged over 40 seeds |
-| 10 device | probe to socket on a simulated soloHD | refused descriptors, lock, DVB-T and T2, pipe selection, stop, no signal, no firmware, removal and rebinding, isochronous |
-| 3 command line | `probe` and `serve` | refused arguments, no device attached (skipped while a tuner is plugged in) |
-
-The simulation shows that the host code behaves. It says nothing about the real device: the descriptors
+The suites and their cases are listed in [tests.md](tests.md). The simulation shows that the host code behaves. It says nothing about the real device: the descriptors
 are filled in around what the public log reports, the chips answer only what the drivers ask, and how a
 real demodulator reacts to damaged firmware is not known.
 
@@ -162,8 +151,19 @@ DVB-T multiplexes. The firmware files came from LibreELEC/dvb-firmware and staye
 | Stick pulled out while idle, the program run with `--child` | the state becomes `removed` and the program ends with status 0 |
 | Stick pulled out during reception, the program run with `--child` | after 18 MB of stream the state becomes `removed`, the stream connection ends and the program ends with status 0 |
 
-Not tried: a DVB-T2 multiplex (none is on air here), a long capture, and a
-Mac without the hub.
+### Version 0.3.2
+
+Tried on 2026-12-12 with a debug build of the sources released as 0.3.2 and the public firmware files.
+
+| What | Result |
+|---|---|
+| `probe --json` and `serve` | one `2040:8268` device; DVB-T, DVB-T2 and DVB-C offered, 48 to 870 MHz, several PLPs |
+| Tune to DVB-T 546 MHz | locked in under 2 s, carrier to noise 25.5 to 27.7 dB, strength -65 to -66 dBm, nothing discarded |
+| Stream | 746 MB in five minutes with the sync byte in place every 188 bytes; 25.5 MB in 10 s after a new start with no packet out of sync |
+| Stick pulled out during reception and put back, `--child` | `watch` reported `left` and `arrived` at the same bus and ports; the stream closed and the process ended; a new `serve` locked again. The `removed` event on the control connection was not captured |
+
+Not tried: a DVB-T2 or DVB-C multiplex on air, two tuners at once, and a
+capture longer than a few minutes.
 
 ## What to read from Linux with another unit
 

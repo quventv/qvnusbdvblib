@@ -22,8 +22,8 @@ Linux has these drivers in its kernel, so the program is for macOS. The transpor
 | Area | State |
 |---|---|
 | Drivers | The DVB USB drivers of Linux 7.3.8 are built into the program, except `cx231xx`. Every family compiles, links and claims its identifiers; the tests check one device of each. |
-| Hardware | One device has been tried: the Hauppauge WinTV-soloHD (`2040:8268`, Si2168-D60 and Si2157) on Apple silicon, which probes, loads its firmware, locks DVB-T and delivers the stream. [qvntuner](https://github.com/quventv/qvntunerlib) found 205 services on 10 multiplexes through it. |
-| Not tried on air | DVB-T2 and DVB-C reception, any other tuner, a long capture. DVB-C and DVB-T2 are covered by the tests on a simulated device. |
+| Hardware | One device has been tried: the Hauppauge WinTV-soloHD (`2040:8268`, Si2168-D60 and Si2157) on Apple silicon, which probes, loads its firmware, locks DVB-T and delivers the stream. [qvntuner](https://github.com/quventv/qvntunerlib) found 205 services on 10 multiplexes through it. Version 0.3.2 locked, streamed for five minutes and came back after the stick was unplugged and plugged in again. |
+| Not tried on air | DVB-T2 and DVB-C reception, any other tuner, a capture of more than a few minutes. DVB-C and DVB-T2 are covered by the tests on a simulated device. |
 | Removal | Pulling the stick out, idle or during reception, is reported as a removal. A run started with `--child` then ends with status 0. |
 | Platforms | macOS 14 and later is the target of the distribution build. The measurements are from an Apple silicon Mac. An Intel build is made under Rosetta and its portable tests pass there; no tuner has been tried with it. |
 
