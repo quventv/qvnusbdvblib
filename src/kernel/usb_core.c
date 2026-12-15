@@ -7,6 +7,7 @@
  * BSD licence reproduced in LICENSES/webcamd.txt. The rest is new.
  */
 
+#include <limits.h>
 #include <stdckdint.h>
 
 #include <qvnusbdvb/kernel.h>
@@ -567,8 +568,8 @@ usb_submit_urb(struct urb *urb, uint16_t mem_flags)
 
 	if (urb == nullptr || urb->dev == nullptr || urb->complete == nullptr || urb->number_of_packets < 0)
 		return (-EINVAL);
-	/* As Linux: a negative length would reach the transport as a very large one. */
-	if (urb->transfer_buffer_length < 0)
+	/* As Linux: the length is unsigned, so one that passed a signed int reads as above INT_MAX. */
+	if (urb->transfer_buffer_length > INT_MAX)
 		return (-EMSGSIZE);
 	if (qvn_transport_of(urb->dev) == nullptr)
 		return (-ENODEV);
