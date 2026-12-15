@@ -139,9 +139,13 @@ qvn_tuner_close(struct qvn_tuner *tuner)
 {
 	if (tuner == nullptr)
 		return;
-	linux_close(tuner->dvr);
-	linux_close(tuner->demux);
-	linux_close(tuner->frontend);
+	/* A tuner that failed to open holds only the files it reached. */
+	if (tuner->dvr != nullptr)
+		linux_close(tuner->dvr);
+	if (tuner->demux != nullptr)
+		linux_close(tuner->demux);
+	if (tuner->frontend != nullptr)
+		linux_close(tuner->frontend);
 	/*
 	 * With nobody holding the frontend its thread ends by itself, and it clears dvb-core's pointer to it
 	 * before it is done. Released now, the device could be freed under the thread, so it is waited for.
