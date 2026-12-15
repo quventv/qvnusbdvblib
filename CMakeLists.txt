@@ -85,7 +85,7 @@ if(BUILD_TESTING)
         control_round_trip short_read silent_control_times_out control_whose_setup_names_another_length_is_refused completions_on_their_own_thread resubmission_keeps_order
         blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal identical_warnings_are_written_five_times_a_window a_held_count_outlives_the_forgetting_of_ended_windows lines_past_the_limit_of_a_window_are_counted_and_not_kept kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer an_alternate_setting_reaches_the_device
         endpoint_stall removal_and_return destruction_with_transfers_under_way released_inside_its_completion
-        isochronous_packets many_threads libusb_refuses_an_absent_device)
+        isochronous_packets isochronous_packets_past_the_buffer_are_refused many_threads libusb_refuses_an_absent_device)
     qvn_cases(bring_up qvnusbdvb_bring_up_tests
         a_device_that_starts_is_not_waited_for a_device_that_comes_back_is_started
         a_second_tuner_already_attached_is_not_taken_for_a_comeback a_device_that_comes_back_unusable_ends_the_wait)
@@ -252,7 +252,7 @@ if(BUILD_TESTING)
     qvn_cases(probe qvnusbdvb_tests claims_solohd claims_every_family two_drivers_claim_one_identifier ignores_strangers empty_bus silent_demodulator failing_demodulator
         unknown_demodulator demodulator_alone both_chips a_refusal_is_explained)
     qvn_cases(bridge qvnusbdvb_bridge_tests registers control_urb_whose_setup_states_another_length interrupt_interval_of_a_high_speed_device control_faults bulk_stream isochronous_stream silent_stream_stops
-        interface_index_below_zero negative_packet_count_is_refused resubmission_with_more_packets_is_refused endpoint_of_the_selected_setting_is_found
+        interface_index_below_zero negative_packet_count_is_refused a_length_the_buffer_cannot_hold_is_refused resubmission_with_more_packets_is_refused endpoint_of_the_selected_setting_is_found
         stalled_stream_recovers control_read_under_a_lock_while_streaming removed_while_streaming
         chips_behind_a_removed_device sound_firmware damaged_firmware
         missing_firmware no_firmware_folder truncated_firmware firmware_that_is_a_folder

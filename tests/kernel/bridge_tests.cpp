@@ -166,6 +166,13 @@ void negative_packet_count_is_refused()
     check(is(qvn_harness_negative_packets(rig.harness), "EINVAL"), "a negative count of packets to be refused");
 }
 
+void a_length_the_buffer_cannot_hold_is_refused()
+{
+    Rig rig;
+    check(is(qvn_harness_packets_past_buffer(rig.harness), "EPERM"), "packets that outsize their buffer to be refused");
+    check(is(qvn_harness_negative_length(rig.harness), "EMSGSIZE"), "a negative length to be refused");
+}
+
 void resubmission_with_more_packets_is_refused()
 {
     Rig rig(0);
@@ -413,6 +420,7 @@ int main(int argc, char* argv[])
         {"interrupt_interval_of_a_high_speed_device", started(interrupt_interval_of_a_high_speed_device)},
         {"interface_index_below_zero", started(interface_index_below_zero)},
         {"negative_packet_count_is_refused", started(negative_packet_count_is_refused)},
+        {"a_length_the_buffer_cannot_hold_is_refused", started(a_length_the_buffer_cannot_hold_is_refused)},
         {"resubmission_with_more_packets_is_refused", started(resubmission_with_more_packets_is_refused)},
         {"endpoint_of_the_selected_setting_is_found", started(endpoint_of_the_selected_setting_is_found)},
         {"control_faults", started(control_faults)},

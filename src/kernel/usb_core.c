@@ -567,6 +567,9 @@ usb_submit_urb(struct urb *urb, uint16_t mem_flags)
 
 	if (urb == nullptr || urb->dev == nullptr || urb->complete == nullptr || urb->number_of_packets < 0)
 		return (-EINVAL);
+	/* As Linux: a negative length would reach the transport as a very large one. */
+	if (urb->transfer_buffer_length < 0)
+		return (-EMSGSIZE);
 	if (qvn_transport_of(urb->dev) == nullptr)
 		return (-ENODEV);
 

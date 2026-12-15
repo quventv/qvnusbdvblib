@@ -2,11 +2,30 @@
 #include "transport.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <semaphore>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace qvn {
+
+namespace {
+
+/// @return Whether the packets of an isochronous request exist and their lengths together stay inside its buffer.
+bool packets_fit(const qvn_usb_request& request) noexcept
+{
+    if (request.packet_count != 0 && request.packets == nullptr) {
+        return false;
+    }
+    std::uint64_t total = 0;
+    for (const qvn_usb_iso_packet& packet : std::span(request.packets, request.packet_count)) {
+        total += packet.length;
+    }
+    return total <= request.length;
+}
+
+}  // namespace
 
 UsbTransport::UsbTransport(const Log& log) :
     _log(log),
@@ -58,6 +77,11 @@ qvn_usb_status UsbTransport::submit(const std::shared_ptr<Transfer>& transfer, c
     // A setup that outsizes its buffer would overrun it.
     if (request.type == QVN_USB_CONTROL && static_cast<std::uint32_t>(request.setup[6] | (request.setup[7] << 8)) != request.length) {
         _log.write(LogLevel::error, "a control request whose setup names another length than its buffer is refused");
+        return QVN_USB_REFUSED;
+    }
+    // Packets past the buffer would be read or written beyond it.
+    if (request.type == QVN_USB_ISOCHRONOUS && !packets_fit(request)) {
+        _log.write(LogLevel::error, "an isochronous request whose packets outsize its buffer is refused");
         return QVN_USB_REFUSED;
     }
     const std::lock_guard gate(_gate);

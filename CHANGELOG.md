@@ -6,6 +6,7 @@ All notable changes to qvnusbdvb are documented in this file. Versions follow Se
 
 ### Fixed
 - Refuse a control request whose setup names another length than its buffer: the transport sized its buffer from the request and gave libusb the setup as it stood, so a longer setup could let the device write past the buffer. No caller of the program sent such a pair.
+- Refuse an isochronous request whose packets together outsize its buffer, and a URB that names a negative length: libusb takes the packet lengths as they stand, so a longer set could read or write beyond the buffer. The kernel call answers `EMSGSIZE` for a negative length, as Linux does.
 
 ## [0.3.2] - 2026-12-12
 

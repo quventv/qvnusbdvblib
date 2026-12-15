@@ -322,6 +322,57 @@ qvn_harness_negative_packets(struct qvn_harness *harness)
 }
 
 int
+qvn_harness_packets_past_buffer(struct qvn_harness *harness)
+{
+	struct usb_device *udev = interface_to_usbdev(harness->dev.intf);
+	uint8_t *data = kzalloc(2 * QVN_ISOC_PACKET_SIZE, GFP_KERNEL);
+	struct urb *urb = usb_alloc_urb(2, GFP_KERNEL);
+	struct completion done;
+	int status = -ENOMEM;
+	int i;
+
+	if (data != NULL && urb != NULL) {
+		init_completion(&done);
+		urb->dev = udev;
+		urb->pipe = usb_rcvisocpipe(udev, QVN_STREAM_ENDPOINT & 0x0F);
+		urb->transfer_buffer = data;
+		urb->transfer_buffer_length = QVN_ISOC_PACKET_SIZE;
+		urb->complete = qvn_harness_control_done;
+		urb->context = &done;
+		for (i = 0; i < 2; i++) {
+			urb->iso_frame_desc[i].offset = i * QVN_ISOC_PACKET_SIZE;
+			urb->iso_frame_desc[i].length = QVN_ISOC_PACKET_SIZE;
+		}
+		status = usb_submit_urb(urb, GFP_KERNEL);
+		if (status == 0)
+			usb_kill_urb(urb);
+	}
+	usb_free_urb(urb);
+	kfree(data);
+	return (status);
+}
+
+int
+qvn_harness_negative_length(struct qvn_harness *harness)
+{
+	struct usb_device *udev = interface_to_usbdev(harness->dev.intf);
+	uint8_t data[1];
+	struct completion done;
+	struct urb *urb = usb_alloc_urb(0, GFP_KERNEL);
+	int status;
+
+	if (urb == NULL)
+		return (-ENOMEM);
+	init_completion(&done);
+	usb_fill_bulk_urb(urb, udev, usb_rcvbulkpipe(udev, QVN_STREAM_ENDPOINT), data, -1, qvn_harness_control_done, &done);
+	status = usb_submit_urb(urb, GFP_KERNEL);
+	if (status == 0)
+		usb_kill_urb(urb);
+	usb_free_urb(urb);
+	return (status);
+}
+
+int
 qvn_harness_endpoint_after_selecting(struct qvn_usb_transport *transport, uint8_t alternate)
 {
 	const struct qvn_usb_description description = {
@@ -373,6 +424,10 @@ qvn_harness_errno(int error)
 		return ("ECONNRESET");
 	case EBADR:
 		return ("EBADR");
+	case EPERM:
+		return ("EPERM");
+	case EMSGSIZE:
+		return ("EMSGSIZE");
 	default:
 		return ("?");
 	}

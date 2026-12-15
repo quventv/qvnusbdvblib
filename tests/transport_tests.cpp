@@ -492,6 +492,27 @@ void isochronous_packets()
     check(packets[1].status == QVN_USB_OVERFLOW && packets[1].actual_length == 0, "the second with its own failure");
 }
 
+void isochronous_packets_past_the_buffer_are_refused()
+{
+    // Declared first: it must outlive the completion thread.
+    std::binary_semaphore done(0);
+    Counter device;
+    SimulatedTransport transport(quiet, device);
+    std::array<std::uint8_t, 2 * 188> buffer{};
+    std::array<qvn_usb_iso_packet, 3> packets{{{0, 188, 0, QVN_USB_FAILED}, {188, 188, 0, QVN_USB_FAILED}, {376, 188, 0, QVN_USB_FAILED}}};
+    qvn_usb_request request = bulk_read(buffer);
+    request.type = QVN_USB_ISOCHRONOUS;
+    request.packets = packets.data();
+    request.packet_count = 3;
+    const auto transfer = std::make_shared<Transfer>();
+    check(transport.submit(transfer, request, 0ms, [](qvn_usb_status, std::uint32_t) {}) == QVN_USB_REFUSED, "three packets in a buffer of two to be refused");
+    request.packet_count = 2;
+    check(transport.submit(transfer, request, 0ms, [&](qvn_usb_status, std::uint32_t) { done.release(); }) == QVN_USB_OK, "two packets in a buffer of two to be accepted");
+    check(done.try_acquire_for(2s), "the completion");
+    request.packets = nullptr;
+    check(transport.submit(transfer, request, 0ms, [](qvn_usb_status, std::uint32_t) {}) == QVN_USB_REFUSED, "packets that are not given to be refused");
+}
+
 void many_threads()
 {
     Counter device;
@@ -557,6 +578,7 @@ int main(int argc, char* argv[])
         {"destruction_with_transfers_under_way", destruction_with_transfers_under_way},
         {"released_inside_its_completion", released_inside_its_completion},
         {"isochronous_packets", isochronous_packets},
+        {"isochronous_packets_past_the_buffer_are_refused", isochronous_packets_past_the_buffer_are_refused},
         {"many_threads", many_threads},
         {"an_alternate_setting_reaches_the_device", an_alternate_setting_reaches_the_device},
         {"libusb_refuses_an_absent_device", libusb_refuses_an_absent_device},

@@ -118,6 +118,12 @@ int qvn_harness_resubmit_packets(struct qvn_harness *harness, int allocated, int
 /** @return What usb_submit_urb answers to a control URB that names a negative count of packets. */
 int qvn_harness_negative_packets(struct qvn_harness *harness);
 
+/** @return What usb_submit_urb answers to an isochronous URB whose two packets together outsize its buffer. */
+int qvn_harness_packets_past_buffer(struct qvn_harness *harness);
+
+/** @return What usb_submit_urb answers to a bulk URB that names a negative length. */
+int qvn_harness_negative_length(struct qvn_harness *harness);
+
 /**
  * Makes a device whose second setting alone holds an endpoint, and selects a setting with usb_set_interface.
  *
