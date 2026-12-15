@@ -2,6 +2,11 @@
 
 All notable changes to qvnusbdvb are documented in this file. Versions follow Semantic Versioning. The bridge protocol keeps its own version number.
 
+## [Unreleased]
+
+### Fixed
+- Refuse a control request whose setup names another length than its buffer: the transport sized its buffer from the request and gave libusb the setup as it stood, so a longer setup could let the device write past the buffer. No caller of the program sent such a pair.
+
 ## [0.3.2] - 2026-12-12
 
 ### Changed
