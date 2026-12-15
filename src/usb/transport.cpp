@@ -79,7 +79,7 @@ qvn_usb_status UsbTransport::submit(const std::shared_ptr<Transfer>& transfer, c
         _log.write(LogLevel::error, "a control request whose setup names another length than its buffer is refused");
         return QVN_USB_REFUSED;
     }
-    // Packets past the buffer would be read or written beyond it.
+    // Packets past the buffer would reach beyond it.
     if (request.type == QVN_USB_ISOCHRONOUS && !packets_fit(request)) {
         _log.write(LogLevel::error, "an isochronous request whose packets outsize its buffer is refused");
         return QVN_USB_REFUSED;
