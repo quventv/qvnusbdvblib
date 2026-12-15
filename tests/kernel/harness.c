@@ -15,6 +15,8 @@ struct qvn_harness {
 	struct em28xx dev;
 	struct qvn_usb_node *node;
 	struct qvn_stream_counts counts;
+	uint32_t next_number;
+	int numbered;
 };
 
 struct qvn_harness *
@@ -174,6 +176,24 @@ qvn_harness_interrupt_interval(struct qvn_harness *harness, int interval)
 	return (result);
 }
 
+/* The fake bridge numbers its packets in the order it makes them, so a lost one shows as a jump. */
+static void
+qvn_harness_number(struct qvn_harness *harness, const uint8_t *data, uint32_t length)
+{
+	uint32_t offset;
+
+	for (offset = 0; offset + 188 <= length; offset += 188) {
+		const uint8_t *packet = data + offset;
+		const uint32_t number = ((uint32_t)packet[4] << 24) | ((uint32_t)packet[5] << 16) | ((uint32_t)packet[6] << 8) | packet[7];
+
+		if (number != (harness->numbered ? harness->next_number : 0))
+			harness->counts.gaps++;
+		harness->numbered = 1;
+		harness->next_number = number + 1;
+		harness->counts.packets++;
+	}
+}
+
 /* What em28xx_irq_callback hands every completed URB to, under dev->slock. */
 static int
 qvn_harness_copy(struct em28xx *dev, struct urb *urb)
@@ -193,12 +213,14 @@ qvn_harness_copy(struct em28xx *dev, struct urb *urb)
 		counts->bytes += urb->actual_length;
 		if (urb->actual_length != 0 && data[0] != 0x47)
 			counts->misaligned++;
+		qvn_harness_number(harness, data, urb->actual_length);
 		return (0);
 	}
 	for (i = 0; i < urb->number_of_packets; i++) {
 		counts->bytes += urb->iso_frame_desc[i].actual_length;
 		if (urb->iso_frame_desc[i].actual_length != 0 && data[urb->iso_frame_desc[i].offset] != 0x47)
 			counts->misaligned++;
+		qvn_harness_number(harness, data + urb->iso_frame_desc[i].offset, urb->iso_frame_desc[i].actual_length);
 	}
 	return (0);
 }

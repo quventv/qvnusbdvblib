@@ -221,8 +221,24 @@ void stream(int bulk)
     check(stopped.errors == 0, "no error");
 }
 
+/// The bridge numbers its packets, so every one it makes must arrive, in order, whichever buffers carry them.
+void stream_loses_nothing(int bulk)
+{
+    Rig rig(bulk);
+    rig.bridge.pace = 2ms;
+    check(qvn_harness_start_stream(rig.harness) == 0, "streaming to start");
+    check(eventually([&] { return rig.counts().completions >= 200; }), "two hundred completions");
+    qvn_harness_stop_stream(rig.harness);
+    const qvn_stream_counts stopped = rig.counts();
+    check(stopped.packets >= 200, "packets in every completion");
+    check(stopped.gaps == 0, "no packet to be lost or reordered");
+    check(stopped.misaligned == 0 && stopped.errors == 0, "transport packets and no error");
+}
+
 void bulk_stream() { stream(1); }
 void isochronous_stream() { stream(0); }
+void bulk_stream_loses_nothing() { stream_loses_nothing(1); }
+void isochronous_stream_loses_nothing() { stream_loses_nothing(0); }
 
 void silent_stream_stops()
 {
@@ -426,6 +442,8 @@ int main(int argc, char* argv[])
         {"control_faults", started(control_faults)},
         {"bulk_stream", started(bulk_stream)},
         {"isochronous_stream", started(isochronous_stream)},
+        {"bulk_stream_loses_nothing", started(bulk_stream_loses_nothing)},
+        {"isochronous_stream_loses_nothing", started(isochronous_stream_loses_nothing)},
         {"silent_stream_stops", started(silent_stream_stops)},
         {"stalled_stream_recovers", started(stalled_stream_recovers)},
         {"control_read_under_a_lock_while_streaming", started(control_read_under_a_lock_while_streaming)},

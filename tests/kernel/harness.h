@@ -30,6 +30,10 @@ struct qvn_stream_counts {
 	uint64_t errors;
 	/** Transfers whose data does not start with a sync byte. */
 	uint64_t misaligned;
+	/** Whole transport packets seen. */
+	uint64_t packets;
+	/** Packets whose running number does not follow the one before, that is, packets the stream lost or reordered. */
+	uint64_t gaps;
 	/** The status of the last failed completion. */
 	int last_error;
 };
