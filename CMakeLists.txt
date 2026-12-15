@@ -82,7 +82,7 @@ endfunction()
 
 if(BUILD_TESTING)
     qvn_cases(transport qvnusbdvb_transport_tests
-        control_round_trip short_read silent_control_times_out completions_on_their_own_thread resubmission_keeps_order
+        control_round_trip short_read silent_control_times_out control_whose_setup_names_another_length_is_refused completions_on_their_own_thread resubmission_keeps_order
         blocking_calls_refused_in_completion kill_from_a_completion_writes_no_refusal identical_warnings_are_written_five_times_a_window a_held_count_outlives_the_forgetting_of_ended_windows lines_past_the_limit_of_a_window_are_counted_and_not_kept kill_waits_for_the_completion kill_stops_a_resubmitting_transfer busy_transfer an_alternate_setting_reaches_the_device
         endpoint_stall removal_and_return destruction_with_transfers_under_way released_inside_its_completion
         isochronous_packets many_threads libusb_refuses_an_absent_device)

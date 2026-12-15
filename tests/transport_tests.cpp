@@ -139,6 +139,19 @@ void silent_control_times_out()
     check(std::chrono::steady_clock::now() - started >= 60ms, "the whole time limit to pass");
 }
 
+void control_whose_setup_names_another_length_is_refused()
+{
+    Counter device;
+    SimulatedTransport transport(quiet, device);
+    std::uint32_t length = 7;
+    std::array<std::uint8_t, 4> shorter{};
+    std::array<std::uint8_t, 16> longer{};
+    check(transport.control(read_setup, shorter, 100ms, length) == QVN_USB_REFUSED && length == 0, "a buffer shorter than the setup names to be refused");
+    check(transport.control(read_setup, longer, 100ms, length) == QVN_USB_REFUSED && length == 0, "a buffer longer than the setup names to be refused");
+    std::array<std::uint8_t, 8> exact{};
+    check(transport.control(read_setup, exact, 100ms, length) == QVN_USB_OK && length == 8, "a buffer of the length the setup names to go through");
+}
+
 void completions_on_their_own_thread()
 {
     Counter device;
@@ -528,6 +541,7 @@ int main(int argc, char* argv[])
         {"control_round_trip", control_round_trip},
         {"short_read", short_read},
         {"silent_control_times_out", silent_control_times_out},
+        {"control_whose_setup_names_another_length_is_refused", control_whose_setup_names_another_length_is_refused},
         {"completions_on_their_own_thread", completions_on_their_own_thread},
         {"resubmission_keeps_order", resubmission_keeps_order},
         {"blocking_calls_refused_in_completion", blocking_calls_refused_in_completion},

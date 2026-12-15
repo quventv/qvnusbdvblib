@@ -55,6 +55,11 @@ bool UsbTransport::may_block(const char* call) const
 qvn_usb_status UsbTransport::submit(const std::shared_ptr<Transfer>& transfer, const qvn_usb_request& request,
                                     std::chrono::milliseconds timeout, Transfer::Completion completion)
 {
+    // A setup that outsizes its buffer would overrun it.
+    if (request.type == QVN_USB_CONTROL && static_cast<std::uint32_t>(request.setup[6] | (request.setup[7] << 8)) != request.length) {
+        _log.write(LogLevel::error, "a control request whose setup names another length than its buffer is refused");
+        return QVN_USB_REFUSED;
+    }
     const std::lock_guard gate(_gate);
     {
         const std::lock_guard lock(_lock);
