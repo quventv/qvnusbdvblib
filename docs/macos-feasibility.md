@@ -181,8 +181,9 @@ each command.
 
 ## Build notes
 
-CI runs the portable part on Linux at every push. The macOS job, which builds the drivers, is started by
-hand from the Actions page (`gh workflow run CI`).
+The workflow `CI` is set to run the portable part on Linux at every push, and the macOS job, which builds
+the drivers, by hand (`gh workflow run CI`). GitHub has recorded no run of it so far, so the builds and
+the suites of a release are the ones made on the maintainer's machines.
 
 On macOS the Linux checkout reports a few netfilter headers as modified, because their names differ
 only in case. None of them is compiled.
