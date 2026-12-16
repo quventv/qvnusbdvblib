@@ -7,7 +7,7 @@ Versions follow Semantic Versioning. The bridge protocol has its own version.
 ## [0.3.3] - 2026-12-15
 
 ### Fixed
-- Out of bounds transfers: control and isochronous requests larger than their buffer are refused.
+- Control and isochronous requests larger than their buffer are refused, which prevents out of bounds transfers.
 - A tuner that fails to open closes only what it opened.
 
 ## [0.3.2] - 2026-12-12
@@ -65,7 +65,7 @@ Versions follow Semantic Versioning. The bridge protocol has its own version.
 ## [0.1.3] and [0.1.2] - 2026-12-09
 
 ### Fixed
-- macOS distribution builds: the builder's architecture, and machines without a tuner.
+- macOS distribution builds handle the builder's architecture and machines without a tuner.
 
 ## [0.1.1] - 2026-12-08
 
@@ -73,4 +73,4 @@ Versions follow Semantic Versioning. The bridge protocol has its own version.
 
 ## [0.1.0] - 2026-12-08
 
-- First version: Linux 7.3.8 DVB USB drivers on macOS 14 or later, with one tuner served over bridge protocol 2.
+- First version, with the Linux 7.3.8 DVB USB drivers on macOS 14 or later and one tuner served over bridge protocol 2.

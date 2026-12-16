@@ -1,10 +1,10 @@
 # Bridge protocol, version 3
 
-The contract between `qvnusbdvb serve` and its client. The server speaks versions 2 and 3 and answers each client as its version did: version 3 adds DVB-C, `capabilities`, `quality_percent` and `carrier`.
+The contract between `qvnusbdvb serve` and its client. The server speaks versions 2 and 3 and answers each client as its version did. Version 3 adds DVB-C, `capabilities`, `quality_percent` and `carrier`.
 
 ## Socket
 
-A Unix domain stream socket, named by `--socket` (up to 103 bytes, in an existing folder), created with mode `0600`. A stale socket is replaced, any other file at the path is refused, and `<path>.lock` keeps a second server out. `serving <tuner> on <path>` is printed once it listens. Command line and exit statuses: [README](../README.md#commands).
+A Unix domain stream socket, named by `--socket` (up to 103 bytes, in an existing folder), created with mode `0600`. A stale socket is replaced, any other file at the path is refused, and `<path>.lock` keeps a second server out. `serving <tuner> on <path>` is printed once it listens. The command line and the exit statuses are in the [README](../README.md#commands).
 
 ## Connections
 
@@ -71,7 +71,7 @@ Unknown members are `null`. Identify a device by vendor, product and serial numb
 | `symbol_rate` | DVB-C: 100000 to 12000000 |
 | `plp` | Optional, DVB-T2: 0 to 255 |
 
-DVB-T and DVB-T2 need `delivery_system`, `frequency_hz` and `bandwidth_hz`; DVB-C needs `delivery_system`, `frequency_hz` and `symbol_rate`. A field of another system and an unknown field are refused. Success means accepted: reception is reported by events. A new `tune` retunes and keeps no `plp`.
+DVB-T and DVB-T2 need `delivery_system`, `frequency_hz` and `bandwidth_hz`; DVB-C needs `delivery_system`, `frequency_hz` and `symbol_rate`. A field of another system and an unknown field are refused. Success only means the request was accepted, and reception is reported by events. A new `tune` retunes and keeps no `plp`.
 
 | Error | Meaning |
 |---|---|
@@ -94,7 +94,7 @@ DVB-T and DVB-T2 need `delivery_system`, `frequency_hz` and `bandwidth_hz`; DVB-
 
 Changes are announced as `{"event":"state","state":"locked"}`, except those a reply already states. A lost lock reports `tuning`, then `no_signal`.
 
-`{"event":"stream.closed","reason":"<r>"}` closes the stream: `slow_consumer` (over 4 MiB unread, about a second of DVB-T2), `unexpected_data` (the client wrote on it) or `client_left`.
+`{"event":"stream.closed","reason":"<r>"}` closes the stream. The reason is `slow_consumer` (over 4 MiB unread, about a second of DVB-T2), `unexpected_data` (the client wrote on it) or `client_left`.
 
 ## Stream
 

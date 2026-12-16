@@ -13,7 +13,7 @@
 ![Experimental](https://img.shields.io/badge/status-experimental-orange)
 ![Last commit](https://img.shields.io/github/last-commit/quventv/qvnusbdvblib)
 
-The Linux drivers of USB DVB tuners, running on macOS as one program over libusb, without a kernel extension. It serves one tuner on a local Unix socket: a client tunes it with JSON lines and reads the MPEG transport stream. [qvntuner](https://github.com/quventv/qvntunerlib) is such a client.
+The Linux drivers of USB DVB tuners, running on macOS as one program over libusb, without a kernel extension. It serves one tuner on a local Unix socket, where a client tunes it with JSON lines and reads the MPEG transport stream. [qvntuner](https://github.com/quventv/qvntunerlib) is such a client.
 
 - [Get started](#get-started)
 - [Use it](#use-it)
@@ -97,7 +97,7 @@ Each reply is one line; the second is wrapped here:
 {"event":"state","state":"locked"}
 ```
 
-A second connection with `"role":"stream"` carries the transport stream. Every request, reply and event: [bridge protocol](docs/bridge-protocol.md).
+A second connection with `"role":"stream"` carries the transport stream. The [bridge protocol](docs/bridge-protocol.md) describes every request, reply and event.
 
 ### With qvntuner
 
@@ -174,7 +174,7 @@ Only the Hauppauge WinTV-soloHD (`2040:8268`) has been used with an antenna, on 
 | `QVN_DRIVER_DEBUG` | Driver debug messages at `--log debug` |
 | `QVN_SANITIZE` | `address,undefined` or `thread` (the latter leaves out the drivers) |
 
-Tests: `ctest --test-dir build --output-on-failure`. On Linux only the portable part builds.
+Run the tests with `ctest --test-dir build --output-on-failure`. On Linux only the portable part builds.
 
 ```sh
 bash cmake/build-macos.sh <revision> <empty folder>
@@ -184,4 +184,4 @@ Run from a clean checkout of the revision, this builds one program for the machi
 
 ## Licence
 
-GPL-2.0-only, since the drivers come from the Linux kernel ([LICENSE](LICENSE)). The parts from webcamd keep their notice in [LICENSES](LICENSES). Changes: [CHANGELOG](CHANGELOG.md). Quven Technologies S.R.L., info@quven.tv.
+GPL-2.0-only, since the drivers come from the Linux kernel ([LICENSE](LICENSE)). The parts from webcamd keep their notice in [LICENSES](LICENSES). Changes are listed in the [CHANGELOG](CHANGELOG.md). Quven Technologies S.R.L., info@quven.tv.
