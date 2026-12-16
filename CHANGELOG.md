@@ -4,6 +4,9 @@ Versions follow Semantic Versioning. The bridge protocol has its own version.
 
 ## [Unreleased]
 
+### Fixed
+- A URB refused because its length is above `INT_MAX` is now logged as an error.
+
 ## [0.3.3] - 2026-12-15
 
 ### Fixed

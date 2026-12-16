@@ -569,8 +569,10 @@ usb_submit_urb(struct urb *urb, uint16_t mem_flags)
 	if (urb == nullptr || urb->dev == nullptr || urb->complete == nullptr || urb->number_of_packets < 0)
 		return (-EINVAL);
 	/* As Linux: the length is unsigned, so one that passed a signed int reads as above INT_MAX. */
-	if (urb->transfer_buffer_length > INT_MAX)
+	if (urb->transfer_buffer_length > INT_MAX) {
+		printk(KERN_ERR "qvnusbdvb: a URB names a length above INT_MAX and is refused\n");
 		return (-EMSGSIZE);
+	}
 	if (qvn_transport_of(urb->dev) == nullptr)
 		return (-ENODEV);
 
