@@ -83,9 +83,15 @@ send({"id": 2, "command": "tune", "delivery_system": "DVBT",
 print(lines.readline(), end="")  # the lock arrives as an event
 ```
 
+Each reply is one line; the second is wrapped here:
+
 ```json
 {"ok":true,"protocol":3,"server":"qvnusbdvb"}
-{"capabilities":{"driver":"em28xx","fec_auto":true,"frequency_hz":{"max":870000000,"min":48000000},"multiple_plp":true,"symbol_rate":{"max":7200000,"min":1000000},"usb":{"bus":2,"port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}},"delivery_systems":["DVBT","DVBT2","DVBC"],"id":1,"name":"Silicon Labs Si2168","ok":true,"state":"idle"}
+{"capabilities":{"driver":"em28xx","fec_auto":true,
+   "frequency_hz":{"max":870000000,"min":48000000},"multiple_plp":true,
+   "symbol_rate":{"max":7200000,"min":1000000},
+   "usb":{"bus":2,"port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}},
+ "delivery_systems":["DVBT","DVBT2","DVBC"],"id":1,"name":"Silicon Labs Si2168","ok":true,"state":"idle"}
 {"id":2,"ok":true}
 {"event":"state","state":"locked"}
 ```
@@ -101,8 +107,8 @@ qvntuner --backend usbhost --device /tmp/qvn.sock --data ./tuner-data
 ```
 
 ```text
-[2026-12-16 14:40:59.665] [qvntuner] [info] [server.native:1] server.native: The native interface listens on port 5005.
-[2026-12-16 14:40:59.681] [qvntuner] [info] [server.hdhomerun:1] server.hdhomerun: The HDHomeRun frontend listens on port 5004.
+[info] server.native: The native interface listens on port 5005.
+[info] server.hdhomerun: The HDHomeRun frontend listens on port 5004.
 ```
 
 ## Commands
@@ -122,7 +128,8 @@ Each command takes `--log trace|debug|info|warn|error` (`warn` by default). `--c
 ```
 
 ```json
-{"devices":[{"address":5,"bus":2,"driver":"em28xx","port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}],"seen":9}
+{"devices":[{"address":5,"bus":2,"driver":"em28xx","port_path":[1,3],
+             "product":"8268","serial":null,"vendor":"2040"}],"seen":9}
 ```
 
 ```sh
@@ -130,9 +137,11 @@ Each command takes `--log trace|debug|info|warn|error` (`warn` by default). `--c
 ```
 
 ```json
-{"address":5,"bus":2,"driver":"em28xx","event":"arrived","port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}
+{"address":5,"bus":2,"driver":"em28xx","event":"arrived",
+ "port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}
 {"event":"ready"}
-{"address":5,"bus":2,"driver":"em28xx","event":"left","port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}
+{"address":5,"bus":2,"driver":"em28xx","event":"left",
+ "port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}
 ```
 
 `--device` takes `bus` and `address` from these lines. `address` changes at each replug, `port_path` does not.
