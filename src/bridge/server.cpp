@@ -59,6 +59,20 @@ constexpr std::uint32_t highest_symbol_rate = 12'000'000;
 constexpr std::array<std::uint32_t, 6> bandwidths{1'712'000, 5'000'000, 6'000'000, 7'000'000, 8'000'000, 10'000'000};
 constexpr auto request_fields = std::to_array<std::string_view>({"id", "command", "delivery_system", "frequency_hz", "bandwidth_hz", "symbol_rate", "plp"});
 
+LogLevel level_of(Server::State state) noexcept
+{
+    using State = Server::State;
+    switch (state) {
+    case State::failed: return LogLevel::error;
+    case State::removed: return LogLevel::warn;
+    case State::idle:
+    case State::tuning:
+    case State::locked:
+    case State::no_signal: return LogLevel::info;
+    }
+    std::unreachable();
+}
+
 std::string_view name_of(Server::State state) noexcept
 {
     using State = Server::State;
@@ -580,6 +594,7 @@ void Server::flush_connections()
         drop_control("the client left");
     }
     if (_control && _control->backlog() > control_backlog) {
+        _log.write(LogLevel::warn, "the control client left {} bytes unread and is dropped", _control->backlog());
         drop_control("the control client does not read");
     }
     if (_stream && !_stream->flush()) {
@@ -839,6 +854,8 @@ private:
         Session& session = *_server._session;
         if (session.tuned()) {
             _server._tuner.stop();
+            _server._log.write(LogLevel::info, "tuning stopped by the client: {} bytes streamed, {} discarded, {} overflows", session.streamed,
+                               session.discarded, session.overflows);
         }
         if (session.state != State::removed) {
             session.state = State::idle;
@@ -850,16 +867,25 @@ private:
     {
         Session& session = *_server._session;
         if (session.state == State::removed) {
+            _server._log.write(LogLevel::warn, "a tune was asked of a tuner that was removed");
             return answer("device.removed");
         }
         const auto request = tune_request(_message, _server._control_protocol);
         if (!request || !std::ranges::contains(_server._tuner.deliveries(), request->delivery())) {
             _reply["field"] = request ? std::string("delivery_system") : request.error();
+            // The name of an unknown field is the client's text.
+            _server._log.write(LogLevel::info, "a tune request was refused as invalid");
             return answer("request.invalid");
         }
         const auto tuned = _server._tuner.tune(*request);
         if (!tuned) {
             const bool removed = tuned.error() == TunerError::removed;
+            if (removed) {
+                _server._log.write(LogLevel::warn, "the tuner was gone when {} Hz was asked for", request->frequency_hz());
+            }
+            else {
+                _server._log.write(LogLevel::error, "the tuner refused to tune {} Hz", request->frequency_hz());
+            }
             // A refused retune leaves no tuner running.
             if (session.tuned()) {
                 _server._tuner.stop();
@@ -945,7 +971,7 @@ void Server::follow_tuner()
 void Server::enter(State state)
 {
     _session->state = state;
-    _log.write(LogLevel::info, "tuner state: {}", name_of(state));
+    _log.write(level_of(state), "tuner state: {}", name_of(state));
     if (_control) {
         _control->send(Json{{"event", "state"}, {"state", name_of(state)}});
     }
@@ -965,6 +991,9 @@ void Server::pass_stream()
         if (!data) {
             // A starting demodulator has nothing yet; others end the session.
             if (data.error() != TunerError::not_ready) {
+                if (data.error() != TunerError::removed) {
+                    _log.write(LogLevel::error, "reading the tuner failed after {} bytes streamed", _session->streamed);
+                }
                 enter(data.error() == TunerError::removed ? State::removed : State::failed);
             }
             return;
@@ -1006,7 +1035,7 @@ void Server::drop_stream(StreamEnd reason)
         }
         std::unreachable();
     }();
-    _log.write(LogLevel::info, "the stream connection is closed: {}", code);
+    _log.write(reason == StreamEnd::slow_consumer ? LogLevel::warn : LogLevel::info, "the stream connection is closed: {}", code);
     _stream.reset();
     if (_control) {
         _control->send(Json{{"event", "stream.closed"}, {"reason", code}});

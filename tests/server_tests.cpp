@@ -569,6 +569,111 @@ void reading_that_fails()
     check(ask(*control, tune_message()).value("ok", false), "a new tune to be accepted");
 }
 
+const qvn::Log informative(qvn::LogLevel::info);
+
+/// Whether a text holds a line.
+bool wrote(const std::string& written, std::string_view line)
+{
+    return written.find(line) != std::string::npos;
+}
+
+void a_tune_the_tuner_refuses_is_an_error()
+{
+    Running running(5s, 4U * 1024U * 1024U, 2s, informative);
+    const auto control = running.open("control");
+    running.tuner.tune_error = static_cast<int>(TunerError::failed);
+    const std::string written = qvn::testing::captured_error([&] {
+        check(ask(*control, tune_message(522'000'000)).value("error", std::string()) == "tune.failed", "the refusal");
+    });
+    check(wrote(written, "error: the tuner refused to tune 522000000 Hz"), "the refusal to be an error, got " + written);
+}
+
+void a_tune_of_a_removed_tuner_is_a_warning()
+{
+    Running running(5s, 4U * 1024U * 1024U, 2s, informative);
+    const auto control = running.open("control");
+    running.tuner.tune_error = static_cast<int>(TunerError::removed);
+    const std::string first = qvn::testing::captured_error([&] {
+        check(ask(*control, tune_message(522'000'000)).value("error", std::string()) == "device.removed", "the removal in the answer");
+    });
+    check(wrote(first, "warn: the tuner was gone when 522000000 Hz was asked for"), "the removal to be a warning, got " + first);
+    check(!wrote(first, "error:"), "and no error, got " + first);
+    const std::string later = qvn::testing::captured_error([&] {
+        check(ask(*control, tune_message()).value("error", std::string()) == "device.removed", "a later tune to be refused");
+    });
+    check(wrote(later, "warn: a tune was asked of a tuner that was removed"), "a later tune to be a warning, got " + later);
+}
+
+void an_invalid_tune_is_information_without_the_client_text()
+{
+    Running running(5s, 4U * 1024U * 1024U, 2s, informative);
+    const auto control = running.open("control");
+    json message = tune_message();
+    message["/Users/someone/secret"] = 1;
+    const std::string written = qvn::testing::captured_error([&] {
+        check(ask(*control, message).value("error", std::string()) == "request.invalid", "the refusal");
+    });
+    check(wrote(written, "info: a tune request was refused as invalid"), "the refusal to inform, got " + written);
+    check(!wrote(written, "someone"), "without what the client wrote, got " + written);
+}
+
+void a_read_that_fails_is_an_error()
+{
+    Running running(5s, 4U * 1024U * 1024U, 2s, informative);
+    const auto control = running.open("control");
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(control->receive_until("state", "locked").has_value(), "the lock");
+    const std::string written = qvn::testing::captured_error([&] {
+        running.tuner.read_error = static_cast<int>(TunerError::failed);
+        check(control->receive_until("state", "failed").has_value(), "the failure to reach the client");
+    });
+    check(wrote(written, "error: reading the tuner failed after"), "the read to be an error, got " + written);
+    check(wrote(written, "error: tuner state: failed"), "and the state too, got " + written);
+}
+
+void a_read_that_finds_the_tuner_gone_is_a_warning_alone()
+{
+    Running running(5s, 4U * 1024U * 1024U, 2s, informative);
+    const auto control = running.open("control");
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(control->receive_until("state", "locked").has_value(), "the lock");
+    const std::string written = qvn::testing::captured_error([&] {
+        running.tuner.read_error = static_cast<int>(TunerError::removed);
+        check(control->receive_until("state", "removed").has_value(), "the removal to reach the client");
+    });
+    check(wrote(written, "warn: tuner state: removed"), "the removal to be a warning, got " + written);
+    check(!wrote(written, "error:"), "and no error, got " + written);
+}
+
+void a_slow_stream_client_is_a_warning()
+{
+    Running running(5s, 128U * 1024U, 2s, informative);
+    running.tuner.chunk = 188 * 300;
+    const auto control = running.open("control");
+    const auto stream = running.open("stream");
+    const std::string written = qvn::testing::captured_error([&] {
+        check(ask(*control, tune_message()).value("ok", false), "the tune");
+        check(control->receive_until("event", "stream.closed").has_value(), "the client to be let go");
+    });
+    check(wrote(written, "warn: the stream connection is closed: slow_consumer"), "the drop to be a warning, got " + written);
+}
+
+void a_stop_tells_what_the_session_carried()
+{
+    Running running(5s, 4U * 1024U * 1024U, 2s, informative);
+    const auto control = running.open("control");
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(control->receive_until("state", "locked").has_value(), "the lock");
+    const std::string written = qvn::testing::captured_error([&] {
+        check(ask(*control, {{"command", "stop"}}).value("ok", false), "the stop");
+    });
+    check(wrote(written, "info: tuning stopped by the client:") && wrote(written, "overflows"), "the counts to be told, got " + written);
+    const std::string idle = qvn::testing::captured_error([&] {
+        check(ask(*control, {{"command", "stop"}}).value("ok", false), "a second stop");
+    });
+    check(!wrote(idle, "tuning stopped"), "nothing to be told of a stop that stops nothing, got " + idle);
+}
+
 void overflows_of_the_driver_are_counted()
 {
     Running running;
@@ -1118,6 +1223,13 @@ int main(int argc, char* argv[])
         {"only_what_the_tuner_receives", only_what_the_tuner_receives},
         {"passing_and_lasting_status_faults", passing_and_lasting_status_faults},
         {"overflows_of_the_driver_are_counted", overflows_of_the_driver_are_counted},
+        {"a_tune_the_tuner_refuses_is_an_error", a_tune_the_tuner_refuses_is_an_error},
+        {"a_tune_of_a_removed_tuner_is_a_warning", a_tune_of_a_removed_tuner_is_a_warning},
+        {"an_invalid_tune_is_information_without_the_client_text", an_invalid_tune_is_information_without_the_client_text},
+        {"a_read_that_fails_is_an_error", a_read_that_fails_is_an_error},
+        {"a_read_that_finds_the_tuner_gone_is_a_warning_alone", a_read_that_finds_the_tuner_gone_is_a_warning_alone},
+        {"a_slow_stream_client_is_a_warning", a_slow_stream_client_is_a_warning},
+        {"a_stop_tells_what_the_session_carried", a_stop_tells_what_the_session_carried},
         {"bytes_nobody_receives_are_counted_apart", bytes_nobody_receives_are_counted_apart},
         {"a_read_that_is_early_changes_nothing_and_a_removed_one_ends", a_read_that_is_early_changes_nothing_and_a_removed_one_ends},
         {"a_tune_that_finds_the_device_gone_says_so", a_tune_that_finds_the_device_gone_says_so},

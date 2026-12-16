@@ -286,6 +286,7 @@ int serve(const qvn::Log& log, const Options& options, const qvn::UsbBus& bus, s
         log.write(qvn::LogLevel::error, "{}", opened.error());
         return status::unusable_device;
     }
+    log.write(qvn::LogLevel::info, "qvnusbdvb {} is serving {}", QVN_VERSION, opened->tuner->name());
     auto server = qvn::bridge::Server::listen(log, *opened->tuner, {.socket = options.socket, .ends_with_device = options.parent != 0});
     if (!server) {
         log.write(qvn::LogLevel::error, "{}", server.error());

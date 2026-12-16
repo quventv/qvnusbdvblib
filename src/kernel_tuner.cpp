@@ -95,6 +95,7 @@ std::expected<std::unique_ptr<KernelTuner>, std::string> KernelTuner::open(const
         qvn_tuner* const tuner = qvn_tuner_open();
         if (tuner != nullptr) {
             if (auto received = received_by(tuner); !received.empty()) {
+                log.write(LogLevel::info, "{} is bound and receives {} delivery systems", qvn_tuner_name(tuner), received.size());
                 return std::unique_ptr<KernelTuner>(new KernelTuner(log, transport, device, tuner, std::move(received),
                                                                     capabilities_of(tuner, device, description, transport.placement())));
             }

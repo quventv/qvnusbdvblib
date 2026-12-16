@@ -111,6 +111,9 @@ if(BUILD_TESTING)
         removed_while_nothing_is_tuned only_what_the_tuner_receives
         a_supervised_server_ends_with_an_idle_device
         passing_and_lasting_status_faults slow_stream_client
+        a_tune_the_tuner_refuses_is_an_error a_tune_of_a_removed_tuner_is_a_warning an_invalid_tune_is_information_without_the_client_text
+        a_read_that_fails_is_an_error a_read_that_finds_the_tuner_gone_is_a_warning_alone a_slow_stream_client_is_a_warning
+        a_stop_tells_what_the_session_carried
         stream_close_reasons client_that_leaves silent_connections socket_files a_socket_is_named_without_its_folder a_run_that_cannot_wait
         versions_of_the_protocol capabilities_of_the_tuner capabilities_tell_where_the_device_is capabilities_a_driver_does_not_give cable_carriers
         cable_is_for_version_three_and_a_cable_tuner quality_of_reception quality_is_not_told_to_version_two

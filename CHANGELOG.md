@@ -7,6 +7,9 @@ Versions follow Semantic Versioning. The bridge protocol has its own version.
 ### Fixed
 - A URB refused because its length is above `INT_MAX` is now logged as an error.
 
+### Added
+- At `--log info` or finer the driver logs what it bound and what a session carried when it stops. A refused tune and a failed read are errors, and a tuner that is gone, a slow stream client or a client that stops reading are warnings.
+
 ## [0.3.3] - 2026-12-15
 
 ### Fixed
