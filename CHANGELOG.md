@@ -5,6 +5,7 @@ Versions follow Semantic Versioning. The bridge protocol has its own version.
 ## [Unreleased]
 
 ### Fixed
+- A firmware file missing from the firmware folder is named at `info`, and so is a device that did not start while the program waits for it to appear again.
 - A URB refused because its length is above `INT_MAX` is now logged as an error.
 
 ### Added

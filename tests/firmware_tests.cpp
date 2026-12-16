@@ -105,9 +105,9 @@ void the_loader_follows_the_log_level()
         std::size_t size = 0;
         check(qvn_firmware_read("absent.fw", &data, &size) == QVN_FIRMWARE_ABSENT, "an absent file");
     };
-    check(captured_error(read_absent).empty(), "a debug message to be silent at the default level");
-    qvn::set_firmware_log_threshold(qvn::LogLevel::debug);
-    check(captured_error(read_absent).find("no firmware file") != std::string::npos, "the chosen level to reach the loader");
+    check(captured_error(read_absent).empty(), "an informational message to be silent at the default level");
+    qvn::set_firmware_log_threshold(qvn::LogLevel::info);
+    check(captured_error(read_absent).find("no firmware file absent.fw in the firmware folder") != std::string::npos, "a missing file to be named at info");
 }
 
 void the_log_names_a_file_and_never_its_folder()

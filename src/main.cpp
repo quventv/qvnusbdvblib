@@ -270,7 +270,14 @@ int run_until_ended(const qvn::Log& log, pid_t parent, Work&& work, Started&& st
 int serve(const qvn::Log& log, const Options& options, const qvn::UsbBus& bus, std::span<const qvn::UsbDevice> claimed)
 {
     const auto opened = qvn::open_or_follow(
-        claimed, [&](const qvn::UsbDevice& device) { return open_device(log, device); },
+        claimed,
+        [&](const qvn::UsbDevice& device) {
+            auto started = open_device(log, device);
+            if (!started) {
+                log.write(qvn::LogLevel::info, "the device on bus {} address {} did not start: {}", device.bus, device.address, started.error());
+            }
+            return started;
+        },
         [&] {
             const auto devices = bus.devices();
             if (!devices) {

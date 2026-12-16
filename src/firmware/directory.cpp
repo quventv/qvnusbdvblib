@@ -49,7 +49,7 @@ std::expected<std::vector<std::uint8_t>, FirmwareError> FirmwareDirectory::read(
     std::error_code failure;
     const std::filesystem::file_status status = std::filesystem::status(file, failure);
     if (status.type() == std::filesystem::file_type::not_found) {
-        _log->write(LogLevel::debug, "no firmware file {}", name);
+        _log->write(LogLevel::info, "no firmware file {} in the firmware folder", name);
         return std::unexpected(FirmwareError::absent);
     }
     if (failure) {
