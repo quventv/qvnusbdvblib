@@ -91,7 +91,8 @@ Each reply is one line; the second is wrapped here:
    "frequency_hz":{"max":870000000,"min":48000000},"multiple_plp":true,
    "symbol_rate":{"max":7200000,"min":1000000},
    "usb":{"bus":2,"port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}},
- "delivery_systems":["DVBT","DVBT2","DVBC"],"id":1,"name":"Silicon Labs Si2168","ok":true,"state":"idle"}
+ "delivery_systems":["DVBT","DVBT2","DVBC"],"id":1,
+ "name":"Silicon Labs Si2168","ok":true,"state":"idle"}
 {"id":2,"ok":true}
 {"event":"state","state":"locked"}
 ```
