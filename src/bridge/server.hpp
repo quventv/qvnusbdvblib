@@ -96,6 +96,9 @@ private:
     void pass_stream();
     void enter(State state);
     void drop_control(const char* reason);
+    /// Writes what a tuning session carried, as it ends.
+    /// @param how What ended it, in the words of the line.
+    void tell_carried(std::string_view how) const;
     void drop_stream(StreamEnd reason);
 
     const Log& _log;

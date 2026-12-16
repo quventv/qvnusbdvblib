@@ -577,7 +577,7 @@ bool wrote(const std::string& written, std::string_view line)
     return written.find(line) != std::string::npos;
 }
 
-void a_tune_the_tuner_refuses_is_an_error()
+void a_tune_the_tuner_refuses_is_a_warning()
 {
     Running running(5s, 4U * 1024U * 1024U, 2s, informative);
     const auto control = running.open("control");
@@ -585,7 +585,8 @@ void a_tune_the_tuner_refuses_is_an_error()
     const std::string written = qvn::testing::captured_error([&] {
         check(ask(*control, tune_message(522'000'000)).value("error", std::string()) == "tune.failed", "the refusal");
     });
-    check(wrote(written, "error: the tuner refused to tune 522000000 Hz"), "the refusal to be an error, got " + written);
+    check(wrote(written, "warn: the tuner refused to tune 522000000 Hz"), "the refusal to be a warning, got " + written);
+    check(!wrote(written, "error:"), "and no error, got " + written);
 }
 
 void a_tune_of_a_removed_tuner_is_a_warning()
@@ -627,8 +628,8 @@ void a_read_that_fails_is_an_error()
         running.tuner.read_error = static_cast<int>(TunerError::failed);
         check(control->receive_until("state", "failed").has_value(), "the failure to reach the client");
     });
-    check(wrote(written, "error: reading the tuner failed after"), "the read to be an error, got " + written);
-    check(wrote(written, "error: tuner state: failed"), "and the state too, got " + written);
+    check(wrote(written, "warn: reading the tuner failed after"), "the read to be a warning with its count, got " + written);
+    check(wrote(written, "error: tuner state: failed"), "and the failed state to be the one error, got " + written);
 }
 
 void a_read_that_finds_the_tuner_gone_is_a_warning_alone()
@@ -672,6 +673,19 @@ void a_stop_tells_what_the_session_carried()
         check(ask(*control, {{"command", "stop"}}).value("ok", false), "a second stop");
     });
     check(!wrote(idle, "tuning stopped"), "nothing to be told of a stop that stops nothing, got " + idle);
+}
+
+void a_client_that_leaves_while_tuned_is_told_with_what_it_carried()
+{
+    Running running(5s, 4U * 1024U * 1024U, 2s, informative);
+    const auto control = running.open("control");
+    check(ask(*control, tune_message()).value("ok", false), "the tune");
+    check(control->receive_until("state", "locked").has_value(), "the lock");
+    const std::string written = qvn::testing::captured_error([&] {
+        control->close();
+        check(eventually([&] { return running.tuner.stops >= 1; }), "the tuner to be stopped");
+    });
+    check(wrote(written, "info: tuning stopped with its connection:") && wrote(written, "overflows"), "the counts to be told, got " + written);
 }
 
 void overflows_of_the_driver_are_counted()
@@ -1223,7 +1237,8 @@ int main(int argc, char* argv[])
         {"only_what_the_tuner_receives", only_what_the_tuner_receives},
         {"passing_and_lasting_status_faults", passing_and_lasting_status_faults},
         {"overflows_of_the_driver_are_counted", overflows_of_the_driver_are_counted},
-        {"a_tune_the_tuner_refuses_is_an_error", a_tune_the_tuner_refuses_is_an_error},
+        {"a_tune_the_tuner_refuses_is_a_warning", a_tune_the_tuner_refuses_is_a_warning},
+        {"a_client_that_leaves_while_tuned_is_told_with_what_it_carried", a_client_that_leaves_while_tuned_is_told_with_what_it_carried},
         {"a_tune_of_a_removed_tuner_is_a_warning", a_tune_of_a_removed_tuner_is_a_warning},
         {"an_invalid_tune_is_information_without_the_client_text", an_invalid_tune_is_information_without_the_client_text},
         {"a_read_that_fails_is_an_error", a_read_that_fails_is_an_error},

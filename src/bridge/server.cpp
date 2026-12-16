@@ -854,8 +854,7 @@ private:
         Session& session = *_server._session;
         if (session.tuned()) {
             _server._tuner.stop();
-            _server._log.write(LogLevel::info, "tuning stopped by the client: {} bytes streamed, {} discarded, {} overflows", session.streamed,
-                               session.discarded, session.overflows);
+            _server.tell_carried("by the client");
         }
         if (session.state != State::removed) {
             session.state = State::idle;
@@ -884,7 +883,7 @@ private:
                 _server._log.write(LogLevel::warn, "the tuner was gone when {} Hz was asked for", request->frequency_hz());
             }
             else {
-                _server._log.write(LogLevel::error, "the tuner refused to tune {} Hz", request->frequency_hz());
+                _server._log.write(LogLevel::warn, "the tuner refused to tune {} Hz", request->frequency_hz());
             }
             // A refused retune leaves no tuner running.
             if (session.tuned()) {
@@ -992,7 +991,7 @@ void Server::pass_stream()
             // A starting demodulator has nothing yet; others end the session.
             if (data.error() != TunerError::not_ready) {
                 if (data.error() != TunerError::removed) {
-                    _log.write(LogLevel::error, "reading the tuner failed after {} bytes streamed", _session->streamed);
+                    _log.write(LogLevel::warn, "reading the tuner failed after {} bytes streamed", _session->streamed);
                 }
                 enter(data.error() == TunerError::removed ? State::removed : State::failed);
             }
@@ -1042,6 +1041,12 @@ void Server::drop_stream(StreamEnd reason)
     }
 }
 
+void Server::tell_carried(std::string_view how) const
+{
+    _log.write(LogLevel::info, "tuning stopped {}: {} bytes streamed, {} discarded, {} overflows", how, _session->streamed, _session->discarded,
+               _session->overflows);
+}
+
 void Server::drop_control(const char* reason)
 {
     if (!_control) {
@@ -1050,6 +1055,7 @@ void Server::drop_control(const char* reason)
     _log.write(LogLevel::info, "the control connection is closed: {}", reason);
     // A tuner nobody asks for is not left running.
     if (_session->tuned()) {
+        tell_carried("with its connection");
         _tuner.stop();
     }
     const bool removed = _session->state == State::removed;
