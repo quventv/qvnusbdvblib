@@ -49,7 +49,7 @@ Requests are answered in order. `id` (a non-negative integer) is echoed. Replies
 `capabilities`:
 
 ```json
-{"usb":{"vendor":"0fe9","product":"00a1","bus":2,"port_path":[1],"serial":null},"driver":"si2168",
+{"usb":{"vendor":"2040","product":"8268","bus":2,"port_path":[1,3],"serial":null},"driver":"em28xx",
  "frequency_hz":{"min":48000000,"max":870000000},"symbol_rate":{"min":1000000,"max":7200000},
  "multiple_plp":true,"fec_auto":true}
 ```
@@ -71,7 +71,7 @@ Unknown members are `null`. Identify a device by vendor, product and serial numb
 | `symbol_rate` | DVB-C: 100000 to 12000000 |
 | `plp` | Optional, DVB-T2: 0 to 255 |
 
-Every other field is required, unknown fields are refused. Success means accepted: reception is reported by events. A new `tune` retunes and keeps no `plp`.
+DVB-T and DVB-T2 need `delivery_system`, `frequency_hz` and `bandwidth_hz`; DVB-C needs `delivery_system`, `frequency_hz` and `symbol_rate`. A field of another system and an unknown field are refused. Success means accepted: reception is reported by events. A new `tune` retunes and keeps no `plp`.
 
 | Error | Meaning |
 |---|---|

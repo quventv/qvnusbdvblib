@@ -15,6 +15,135 @@
 
 The Linux drivers of USB DVB tuners, running on macOS as one program over libusb, without a kernel extension. It serves one tuner on a local Unix socket: a client tunes it with JSON lines and reads the MPEG transport stream. [qvntuner](https://github.com/quventv/qvntunerlib) is such a client.
 
+- [Get started](#get-started)
+- [Use it](#use-it)
+- [Commands](#commands)
+- [Hardware](#hardware)
+
+## Get started
+
+You need macOS 14 or later, the Xcode command line tools and [Homebrew](https://brew.sh).
+
+```sh
+brew install cmake ninja pkgconf libusb
+git clone https://github.com/quventv/qvnusbdvblib
+cd qvnusbdvblib
+cmake -S . -B build -G Ninja
+cmake --build build
+```
+
+The configuration downloads Linux 7.3.8, webcamd and nlohmann/json at pinned versions.
+
+Put the firmware of your demodulator in a folder, here `firmware`; the repository ships none. The WinTV-soloHD needs `dvb-demod-si2168-{a20,a30,b40,d60}-01.fw`, found in [LibreELEC/dvb-firmware](https://github.com/LibreELEC/dvb-firmware), which states no licence.
+
+Plug in the tuner and check that a driver claims it:
+
+```sh
+./build/qvnusbdvb probe
+```
+
+```text
+2040:8268 is claimed by em28xx
+USB devices seen: 9, claimed: 1
+```
+
+## Use it
+
+Serve the tuner:
+
+```sh
+./build/qvnusbdvb serve --socket /tmp/qvn.sock --firmware ./firmware
+```
+
+```text
+serving Silicon Labs Si2168 on /tmp/qvn.sock
+```
+
+### From Python
+
+This client asks what the tuner is and tunes a DVB-T carrier. Change the frequency to one received where you are.
+
+```python
+import json
+import socket
+
+control = socket.socket(socket.AF_UNIX)
+control.connect("/tmp/qvn.sock")
+lines = control.makefile("rw")
+
+def send(message):
+    lines.write(json.dumps(message) + "\n")
+    lines.flush()
+    print(lines.readline(), end="")
+
+send({"protocol": 3, "role": "control"})
+send({"id": 1, "command": "info"})
+send({"id": 2, "command": "tune", "delivery_system": "DVBT",
+      "frequency_hz": 474000000, "bandwidth_hz": 8000000})
+print(lines.readline(), end="")  # the lock arrives as an event
+```
+
+```json
+{"ok":true,"protocol":3,"server":"qvnusbdvb"}
+{"capabilities":{"driver":"em28xx","fec_auto":true,"frequency_hz":{"max":870000000,"min":48000000},"multiple_plp":true,"symbol_rate":{"max":7200000,"min":1000000},"usb":{"bus":2,"port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}},"delivery_systems":["DVBT","DVBT2","DVBC"],"id":1,"name":"Silicon Labs Si2168","ok":true,"state":"idle"}
+{"id":2,"ok":true}
+{"event":"state","state":"locked"}
+```
+
+A second connection with `"role":"stream"` carries the transport stream. Every request, reply and event: [bridge protocol](docs/bridge-protocol.md).
+
+### With qvntuner
+
+[qvntuner](https://github.com/quventv/qvntunerlib) scans the channels, serves them over HTTP and builds the guide:
+
+```sh
+qvntuner --backend usbhost --device /tmp/qvn.sock --data ./tuner-data
+```
+
+```text
+[2026-12-16 14:40:59.665] [qvntuner] [info] [server.native:1] server.native: The native interface listens on port 5005.
+[2026-12-16 14:40:59.681] [qvntuner] [info] [server.hdhomerun:1] server.hdhomerun: The HDHomeRun frontend listens on port 5004.
+```
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `probe [--json] [--firmware <folder>]` | Lists the attached devices a driver claims |
+| `devices` | Lists the supported USB identifiers |
+| `serve --socket <path> [--device <bus>:<address>] [--firmware <folder>] [--child <pid>]` | Serves the first claimed device, or `--device`, until `SIGINT` or `SIGTERM` |
+| `watch --json [--child <pid>]` | Reports claimed devices as they arrive and leave |
+| `--version` | Prints the version |
+
+Each command takes `--log trace|debug|info|warn|error` (`warn` by default). `--child <pid>` ends the program when that process ends or, for `serve`, when the device is gone.
+
+```sh
+./build/qvnusbdvb probe --json
+```
+
+```json
+{"devices":[{"address":5,"bus":2,"driver":"em28xx","port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}],"seen":9}
+```
+
+```sh
+./build/qvnusbdvb watch --json
+```
+
+```json
+{"address":5,"bus":2,"driver":"em28xx","event":"arrived","port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}
+{"event":"ready"}
+{"address":5,"bus":2,"driver":"em28xx","event":"left","port_path":[1,3],"product":"8268","serial":null,"vendor":"2040"}
+```
+
+`--device` takes `bus` and `address` from these lines. `address` changes at each replug, `port_path` does not.
+
+| Exit status | Meaning |
+|---|---|
+| 0 | Ended on request, or `probe` claimed a device |
+| 2 | Invalid command line, or USB or socket failure |
+| 4 | No supported device, or none at `--device` |
+| 5 | The device cannot be used |
+
 ## Hardware
 
 The program holds every DVB USB driver of Linux 7.3.8 except `cx231xx`, with their demodulators and tuners. The tests check that one device of each family is claimed.
@@ -27,18 +156,7 @@ Only the Hauppauge WinTV-soloHD (`2040:8268`) has been used with an antenna, on 
 | Unplugging and plugging back | Any other device |
 | Scan of 205 services through qvntuner | Two tuners at once, captures longer than a few minutes, an Intel Mac with a tuner |
 
-## Requirements
-
-macOS 14 or later, CMake 3.31, Ninja, pkg-config, Python 3, libusb 1.0.30 or later and Clang.
-
-```sh
-brew install cmake ninja pkgconf libusb
-cmake -S . -B build -G Ninja
-cmake --build build
-ctest --test-dir build --output-on-failure
-```
-
-The configuration downloads Linux 7.3.8, webcamd and nlohmann/json at pinned versions. On Linux only the portable part builds.
+## Build options and packaging
 
 | Option | Effect |
 |---|---|
@@ -46,55 +164,13 @@ The configuration downloads Linux 7.3.8, webcamd and nlohmann/json at pinned ver
 | `QVN_DRIVER_DEBUG` | Driver debug messages at `--log debug` |
 | `QVN_SANITIZE` | `address,undefined` or `thread` (the latter leaves out the drivers) |
 
-## Firmware
-
-The repository ships no firmware. Point `--firmware` at a folder holding the files of your demodulator. The WinTV-soloHD needs `dvb-demod-si2168-{a20,a30,b40,d60}-01.fw`, found in [LibreELEC/dvb-firmware](https://github.com/LibreELEC/dvb-firmware), which states no licence.
-
-## Commands
-
-```text
-qvnusbdvb probe   [--json] [--firmware <folder>] [--log trace|debug|info|warn|error]
-qvnusbdvb devices [--log <level>]
-qvnusbdvb serve   --socket <path> [--device <bus>:<address>] [--firmware <folder>] [--child <pid>] [--log <level>]
-qvnusbdvb watch   --json [--child <pid>] [--log <level>]
-qvnusbdvb --version
-```
-
-| Command | Does |
-|---|---|
-| `probe` | Lists the attached devices a driver claims |
-| `devices` | Lists the supported USB identifiers |
-| `serve` | Serves the first claimed device, or `--device`, until `SIGINT` or `SIGTERM`. Prints `serving <tuner> on <path>` when ready |
-| `watch` | Prints a JSON line per claimed device, `{"event":"ready"}`, then each arrival and removal |
-
-| Exit status | Meaning |
-|---|---|
-| 0 | Ended on request, or `probe` claimed a device |
-| 2 | Invalid command line, or USB or socket failure |
-| 4 | No supported device, or none at `--device` |
-| 5 | The device cannot be used |
-
-`--child <pid>` ends the program when that process ends or, for `serve`, when the device is gone. `--log` defaults to `warn`.
-
-`probe --json` prints one line:
-
-```json
-{"seen":9,"devices":[{"vendor":"2040","product":"8268","bus":2,"address":5,"port_path":[1,3],"serial":null,"driver":"em28xx"}]}
-```
-
-`--device` takes `bus` and `address`. `address` changes at each replug, `port_path` does not. The lines of `watch` carry the same members and `event`: `arrived` or `left`.
-
-## Socket protocol
-
-The control connection takes `info`, `status`, `tune` and `stop` and reports state changes. A second connection carries the stream. The socket file has mode `0600`. Full contract: [bridge protocol](docs/bridge-protocol.md).
-
-## Packaging
+Tests: `ctest --test-dir build --output-on-failure`. On Linux only the portable part builds.
 
 ```sh
 bash cmake/build-macos.sh <revision> <empty folder>
 ```
 
-It builds one program for the machine's architecture, with libusb linked in, plus the licences and the corresponding source. Signing is left to whoever packages it.
+Run from a clean checkout of the revision, this builds one program for the machine's architecture, with libusb linked in, plus the licences and the corresponding source, in `<empty folder>/driver`. Signing is left to whoever packages it.
 
 ## Licence
 
