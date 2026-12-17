@@ -253,7 +253,7 @@ int run_until_ended(const qvn::Log& log, pid_t parent, Work&& work, Started&& st
 {
     const sigset_t ending = ending_signals();
     std::atomic<bool> ended_well = true;
-    const std::jthread working([&](const std::stop_token& stop) {
+    std::jthread working([&](const std::stop_token& stop) {
         ended_well = work(stop);
         // Wakes the waiting thread, which would otherwise wait for nothing.
         if (!stop.stop_requested()) {
@@ -265,6 +265,9 @@ int run_until_ended(const qvn::Log& log, pid_t parent, Work&& work, Started&& st
     int received = 0;
     sigwait(&ending, &received);
     log.write(qvn::LogLevel::info, "stopping on signal {}", received);
+    // The work answers only once it has stopped.
+    working.request_stop();
+    working.join();
     return ended_well ? status::ok : status::failed;
 }
 
