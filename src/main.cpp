@@ -97,6 +97,8 @@ struct Command {
     bool serves;
     /// Whether it runs until told to end, and so takes `--child`.
     bool supervised;
+    /// Whether it loads firmware, and so takes `--firmware`.
+    bool loads_firmware;
     JsonOutput json;
     /// The command and its options, as the usage lists them.
     std::string_view usage;
@@ -109,11 +111,11 @@ int command_watch(const qvn::Log& log, const Options& options);
 
 /// The commands of the program; the usage and the recognition of a name come from here.
 constexpr std::array<Command, 4> commands{{
-    {"probe", command_probe, false, false, JsonOutput::optional, "probe [--json] [--firmware <existing folder>] [--log trace|debug|info|warn|error]"},
-    {"devices", command_devices, false, false, JsonOutput::never, "devices [--log <level>]"},
-    {"serve", command_serve, true, true, JsonOutput::never,
+    {"probe", command_probe, false, false, true, JsonOutput::optional, "probe [--json] [--firmware <existing folder>] [--log trace|debug|info|warn|error]"},
+    {"devices", command_devices, false, false, false, JsonOutput::never, "devices [--log <level>]"},
+    {"serve", command_serve, true, true, true, JsonOutput::never,
      "serve --socket <path> [--device <bus>:<address>] [--firmware <existing folder>] [--child <parent pid>] [--log <level>]"},
-    {"watch", command_watch, false, true, JsonOutput::required, "watch --json [--child <parent pid>] [--log <level>]"},
+    {"watch", command_watch, false, true, false, JsonOutput::required, "watch --json [--child <parent pid>] [--log <level>]"},
 }};
 
 /// Takes an option that has a value.
@@ -130,7 +132,7 @@ bool take_value(Options& options, std::string_view option, const char* value)
         options.threshold = level.value_or(options.threshold);
         return level.has_value();
     }
-    if (option == "--firmware") {
+    if (option == "--firmware" && command.loads_firmware) {
         options.firmware = value;
         return std::filesystem::is_directory(value, unreadable);
     }

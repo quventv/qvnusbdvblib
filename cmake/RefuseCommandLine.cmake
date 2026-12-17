@@ -5,7 +5,7 @@ if(DEFINED LINE)
     set(lines "${LINE}")
 else()
     set(lines
-        "" "format" "probe --socket here" "devices --json" "devices --firmware" "serve" "serve --socket" "serve --socket here --child 0"
+        "" "format" "probe --socket here" "devices --json" "devices --firmware" "devices --firmware ." "watch --json --firmware ." "serve" "serve --socket" "serve --socket here --child 0"
         "serve --socket here --child -1" "serve --socket here --child 7x" "watch --json --child abc" "watch --json --socket here" "--version now")
 endif()
 foreach(line IN LISTS lines)
