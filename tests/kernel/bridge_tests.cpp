@@ -14,13 +14,20 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace std::chrono_literals;
@@ -31,25 +38,31 @@ using qvn::testing::demodulator_firmware;
 using qvn::testing::Em28178;
 using qvn::testing::FirmwareFolder;
 using qvn::testing::sound_image;
+using qvn::testing::stream_endpoint;
 using qvn::testing::SimulatedTransport;
 
 namespace {
 
+/// Writes nothing below an error.
 const qvn::Log quiet(qvn::LogLevel::error);
-
-constexpr std::uint8_t stream_endpoint = 0x84;
 
 /// A bridge, its transport and the driver code over it.
 struct Rig {
+    /// The simulated bridge.
     Em28178 bridge;
+    /// The transport to it.
     std::unique_ptr<SimulatedTransport> transport = std::make_unique<SimulatedTransport>(quiet, bridge);
+    /// The driver code over the transport.
     qvn_harness* harness;
 
+    /// @param bulk Whether the stream is bulk, and not isochronous.
     explicit Rig(int bulk = 1) : harness(qvn_harness_open(qvn::handle_of(*transport), bulk)) {}
     Rig(const Rig&) = delete;
     Rig& operator=(const Rig&) = delete;
+    /// Closes the driver code.
     ~Rig() { qvn_harness_close(harness); }
 
+    /// @return What the stream has delivered so far.
     [[nodiscard]] qvn_stream_counts counts() const
     {
         qvn_stream_counts counts{};
@@ -58,6 +71,9 @@ struct Rig {
     }
 };
 
+/// @param error An answer of the driver code.
+/// @param name The name of an error.
+/// @return Whether the answer is that error.
 bool is(int error, std::string_view name)
 {
     return qvn_harness_errno(error) == name;
@@ -87,8 +103,10 @@ void synchronous_bulk()
 /// A device that answers a string request with whatever it is told to.
 class StringDevice final : public qvn::testing::Peripheral {
 public:
+    /// What the device answers.
     std::vector<std::uint8_t> descriptor;
 
+    /// @inheritdoc
     std::optional<Answer> answer(const qvn_usb_request& request) override
     {
         const auto length = std::min<std::size_t>(descriptor.size(), request.length);
@@ -322,6 +340,10 @@ void removed_while_streaming()
 }
 
 /// Attaches and initialises the chips behind the bridge with a firmware folder in a given state.
+/// @param prepare Puts the firmware folder in the state.
+/// @param expected The name of the error the initialisation answers, or "0".
+/// @param boots Whether the demodulator boots.
+/// @param give_folder Whether the kernel side is told of the folder.
 void initialise(const std::function<void(const FirmwareFolder&)>& prepare, std::string_view expected, bool boots,
                 bool give_folder = true)
 {
@@ -418,6 +440,8 @@ void hostile_chip_answers()
 }
 
 /// Starts the kernel without firmware before a case that does not name a folder itself.
+/// @param body The case.
+/// @return The case, started.
 std::function<void()> started(void (*body)())
 {
     return [body] {

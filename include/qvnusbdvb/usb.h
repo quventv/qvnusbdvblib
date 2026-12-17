@@ -92,43 +92,67 @@ typedef void (*qvn_usb_done)(void *context, enum qvn_usb_status status, uint32_t
 
 /** The speed a device runs at. */
 enum qvn_usb_speed {
+	/** The speed is not known. */
 	QVN_USB_SPEED_UNKNOWN,
+	/** 1.5 Mbit/s. */
 	QVN_USB_SPEED_LOW,
+	/** 12 Mbit/s. */
 	QVN_USB_SPEED_FULL,
+	/** 480 Mbit/s. */
 	QVN_USB_SPEED_HIGH,
+	/** 5 Gbit/s and above. */
 	QVN_USB_SPEED_SUPER,
 };
 
 /** An endpoint descriptor. */
 struct qvn_usb_endpoint {
+	/** The endpoint address, bit 7 set for device to host. */
 	uint8_t address;
+	/** The transfer type and its options, as the descriptor carries them. */
 	uint8_t attributes;
+	/** The largest packet the endpoint takes. */
 	uint16_t max_packet_size;
+	/** The polling interval of the endpoint. */
 	uint8_t interval;
 };
 
 /** One alternate setting of an interface. */
 struct qvn_usb_alternate {
+	/** The interface the setting belongs to. */
 	uint8_t interface_number;
+	/** The number of the setting. */
 	uint8_t alternate;
+	/** The class of the interface. */
 	uint8_t interface_class;
+	/** The subclass of the interface. */
 	uint8_t interface_subclass;
+	/** The protocol of the interface. */
 	uint8_t interface_protocol;
+	/** The number of endpoints below. */
 	uint8_t endpoint_count;
+	/** The endpoints of the setting. */
 	struct qvn_usb_endpoint endpoints[QVN_USB_MAX_ENDPOINTS];
 };
 
 /** What a driver reads of a device before it talks to it. */
 struct qvn_usb_description {
+	/** The vendor identifier. */
 	uint16_t vendor;
+	/** The product identifier. */
 	uint16_t product;
+	/** The release number of the device. */
 	uint16_t release;
+	/** The class of the device. */
 	uint8_t device_class;
+	/** The speed the device runs at. */
 	enum qvn_usb_speed speed;
+	/** The manufacturer string, empty when the device has none. */
 	char manufacturer[64];
+	/** The product string, empty when the device has none. */
 	char product_name[64];
-	/** The settings of all interfaces, those of one interface together and in order. */
+	/** The number of settings below. */
 	uint8_t alternate_count;
+	/** The settings of all interfaces, those of one interface together and in order. */
 	struct qvn_usb_alternate alternates[QVN_USB_MAX_ALTERNATES];
 };
 

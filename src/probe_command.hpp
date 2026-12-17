@@ -18,6 +18,7 @@ public:
     {
     }
 
+    /// @inheritdoc
     [[nodiscard]] int run(const Log& log, const Invocation& invocation) const override;
 };
 

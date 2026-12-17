@@ -16,6 +16,7 @@
  */
 const struct v4l2_subdev_ops v4l2_subdev_call_wrappers;
 
+/* The page of the host, which the drivers read as the page of the kernel; set when the kernel side starts. */
 unsigned long PAGE_SIZE;
 unsigned long PAGE_MASK;
 unsigned char PAGE_SHIFT;

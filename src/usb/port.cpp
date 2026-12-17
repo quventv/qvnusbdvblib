@@ -4,7 +4,11 @@
 
 #include "handle.hpp"
 
+#include <chrono>
+#include <cstdint>
+#include <memory>
 #include <new>
+#include <span>
 
 /// The C handle of a transfer: one reference to it.
 struct qvn_usb_transfer {

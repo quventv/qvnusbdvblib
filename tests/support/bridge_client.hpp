@@ -6,18 +6,21 @@
 
 #include <nlohmann/json.hpp>
 
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <optional>
-#include <poll.h>
 #include <string>
-#include <sys/socket.h>
-#include <sys/un.h>
-#include <unistd.h>
+#include <string_view>
 #include <vector>
 
 namespace qvn::testing {
@@ -42,10 +45,13 @@ public:
     }
     BridgeClient(const BridgeClient&) = delete;
     BridgeClient& operator=(const BridgeClient&) = delete;
+    /// Closes the connection.
     ~BridgeClient() { close(); }
 
+    /// @return Whether the connection was made and is still open.
     [[nodiscard]] bool connected() const { return _descriptor >= 0; }
 
+    /// Closes the connection.
     void close()
     {
         if (_descriptor >= 0) {
@@ -54,6 +60,8 @@ public:
         }
     }
 
+    /// Sends bytes as they are.
+    /// @param bytes The bytes.
     void send_text(std::string_view bytes)
     {
 #ifdef MSG_NOSIGNAL
@@ -70,8 +78,11 @@ public:
         }
     }
 
+    /// Sends a message as one line.
+    /// @param message The message.
     void send(const nlohmann::json& message) { send_text(message.dump() + "\n"); }
 
+    /// @param within How long to wait.
     /// @return The next message, or nothing when the connection ends or the time passes.
     [[nodiscard]] std::optional<nlohmann::json> receive(std::chrono::milliseconds within = std::chrono::seconds(10))
     {
@@ -89,6 +100,9 @@ public:
     }
 
     /// Reads messages until one has a field of a given value.
+    /// @param field The name of the field.
+    /// @param value The value it must have.
+    /// @param within How long to wait for each message.
     /// @return That message, or nothing.
     [[nodiscard]] std::optional<nlohmann::json> receive_until(std::string_view field, std::string_view value,
                                                               std::chrono::milliseconds within = std::chrono::seconds(10))
@@ -101,6 +115,8 @@ public:
         return std::nullopt;
     }
 
+    /// @param count How many bytes to wait for.
+    /// @param within How long to wait.
     /// @return The raw bytes that arrive, up to a number of them or until the time passes.
     [[nodiscard]] std::vector<std::uint8_t> read(std::size_t count, std::chrono::milliseconds within = std::chrono::seconds(10))
     {
@@ -113,6 +129,7 @@ public:
         return bytes;
     }
 
+    /// @param within How long to wait.
     /// @return True when the server has closed the connection.
     [[nodiscard]] bool closed_by_server(std::chrono::milliseconds within = std::chrono::seconds(10))
     {
@@ -126,6 +143,9 @@ public:
     }
 
 private:
+    /// Reads what has arrived into the buffer.
+    /// @param limit When to give up waiting.
+    /// @return False when nothing came in time or the connection ended.
     bool fill(std::chrono::steady_clock::time_point limit)
     {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(limit - std::chrono::steady_clock::now());
@@ -146,8 +166,11 @@ private:
         return true;
     }
 
+    /// The socket, or a negative number once closed.
     int _descriptor;
+    /// Whether the server closed the connection.
     bool _ended = false;
+    /// What has arrived and no message has taken.
     std::string _buffered;
 };
 

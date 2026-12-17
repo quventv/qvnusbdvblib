@@ -32,7 +32,9 @@ enum qvn_dvb_result {
 
 /** The delivery systems the hosted demodulator is driven in. */
 enum qvn_delivery {
+	/** DVB-T. */
 	QVN_DELIVERY_DVBT,
+	/** DVB-T2. */
 	QVN_DELIVERY_DVBT2,
 	/** DVB-C annex A, tuned with the modulation and the error correction left to the demodulator. */
 	QVN_DELIVERY_DVBC,
@@ -40,8 +42,11 @@ enum qvn_delivery {
 
 /** What the demodulator receives. */
 enum qvn_signal {
+	/** Nothing is received. */
 	QVN_SIGNAL_NONE,
+	/** A carrier is seen, but the demodulator has not locked. */
 	QVN_SIGNAL_CARRIER,
+	/** The demodulator has locked. */
 	QVN_SIGNAL_LOCKED,
 };
 
@@ -50,9 +55,13 @@ enum qvn_signal {
  * the quality stands only where it counts blocks.
  */
 struct qvn_measures {
+	/** Whether the driver states the strength in decibels. */
 	bool has_strength;
+	/** The strength in thousandths of a dBm. */
 	int64_t strength_mdbm;
+	/** Whether the driver states the carrier to noise ratio in decibels. */
 	bool has_cnr;
+	/** The carrier to noise ratio in thousandths of a dB. */
 	int64_t cnr_mdb;
 	/** Whether the driver counted blocks since the previous call, so that a quality can be told. */
 	bool has_quality;
@@ -62,11 +71,13 @@ struct qvn_measures {
 
 /** What the frontend says of itself, before any tuning. */
 struct qvn_capabilities {
-	/** The lowest and highest centre frequency in hertz; zero when the driver gives none. */
+	/** The lowest centre frequency in hertz; zero when the driver gives none. */
 	uint32_t frequency_min_hz;
+	/** The highest centre frequency in hertz; zero when the driver gives none. */
 	uint32_t frequency_max_hz;
-	/** The lowest and highest symbol rate in bauds; zero when the driver gives none. */
+	/** The lowest symbol rate in bauds; zero when the driver gives none. */
 	uint32_t symbol_rate_min;
+	/** The highest symbol rate in bauds; zero when the driver gives none. */
 	uint32_t symbol_rate_max;
 	/** Whether the frontend selects among the pipes of a multiple-stream carrier. */
 	bool multiple_stream;
@@ -121,6 +132,7 @@ enum qvn_dvb_result qvn_tuner_tune_terrestrial(struct qvn_tuner *tuner, enum qvn
  * @return Whether the request was accepted; reception is reported by qvn_tuner_signal.
  */
 enum qvn_dvb_result qvn_tuner_tune_cable(struct qvn_tuner *tuner, uint32_t frequency_hz, uint32_t symbol_rate);
+
 /**
  * @param tuner The tuner.
  * @param signal Receives what is received, when the result is QVN_DVB_OK.

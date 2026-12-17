@@ -2,11 +2,12 @@
 /// @file
 /// Following a device that leaves and comes back while it is started. One case per argument.
 
+#include "bring_up.hpp"
 #include "support/check.hpp"
 
-#include "bring_up.hpp"
-
+#include <cstdint>
 #include <expected>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -21,10 +22,17 @@ constexpr UsbDevice warm{.vendor = 0x05d8, .product = 0x810a, .bus = 1, .address
 
 /// A bus that lists what the case scripts, one list for each pause that has passed.
 struct ScriptedBus {
+    /// What each look at the bus lists, in order.
     std::vector<std::vector<UsbDevice>> listings = {};
+    /// The addresses that were opened, in order.
     std::vector<std::uint8_t> opened = {};
+    /// How many pauses have passed.
     int pauses = 0;
 
+    /// Starts the devices as the program does.
+    /// @param attached The devices attached at first.
+    /// @param usable The address of the only device that starts.
+    /// @return The address that started, or why none did.
     std::expected<std::uint8_t, std::string> start(std::span<const UsbDevice> attached, std::uint8_t usable)
     {
         return qvn::open_or_follow(

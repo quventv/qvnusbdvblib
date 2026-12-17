@@ -93,6 +93,7 @@ def makefile_objects(path, symbols):
 def sources(media, symbols):
     """Returns the source files the Makefiles build for the symbols, each with the name of its module."""
     def active(condition):
+        """Tells whether the symbol that guards an object is built."""
         guarded = re.match(r'\$\(CONFIG_([A-Za-z0-9_]+)\)', condition)
         return guarded is None or guarded.group(1) in symbols
 
@@ -120,6 +121,7 @@ def sources(media, symbols):
 
 
 def main(media, output):
+    """Writes Drivers.cmake and build/config.h of the output folder from the Linux tree."""
     graph = kconfig_graph(media)
     roots = [symbol for folder in USB_FOLDERS if (media / folder / 'Kconfig').exists()
              for symbol in re.findall(r'^(?:menu)?config\s+([A-Za-z0-9_]+)',

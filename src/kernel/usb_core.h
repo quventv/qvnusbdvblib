@@ -18,10 +18,17 @@ struct qvn_usb_node;
  */
 struct qvn_usb_node *qvn_usb_node_create(struct qvn_usb_transport *transport, const struct qvn_usb_description *description);
 
-/** @return The usb_device of a node. */
+/**
+ * @param node The node.
+ * @return The usb_device of a node.
+ */
 struct usb_device *qvn_usb_node_device(struct qvn_usb_node *node);
 
-/** @return The interface at an index, or NULL past the last one. */
+/**
+ * @param node The node.
+ * @param index The position, from zero.
+ * @return The interface at an index, or NULL past the last one.
+ */
 struct usb_interface *qvn_usb_node_interface(struct qvn_usb_node *node, int index);
 
 /**
@@ -34,6 +41,7 @@ void qvn_usb_node_destroy(struct qvn_usb_node *node);
 /**
  * @param vendor The USB vendor identifier.
  * @param product The USB product identifier.
+ * @param candidate Which claiming driver, from zero, in the order qvn_usb_driver_for names the first.
  * @param match Receives the table entry that matched, unless NULL.
  * @return The registered driver that claims the device, or NULL.
  */

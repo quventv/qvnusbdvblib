@@ -27,7 +27,9 @@ inline constexpr std::chrono::milliseconds comeback_pause{250};
 
 /// A device in use: the tuner is released before the transport it speaks through.
 struct Opened {
+    /// The device, which outlives its tuner.
     std::unique_ptr<LibusbTransport> transport;
+    /// The tuner the drivers bound to the device.
     std::unique_ptr<KernelTuner> tuner;
 };
 
@@ -53,6 +55,7 @@ public:
     }
 
 private:
+    /// Where failures are written.
     const Log& _log;
 };
 

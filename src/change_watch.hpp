@@ -18,7 +18,9 @@ namespace qvn {
 
 /// One change of the bus and the device it happened to.
 struct UsbEvent {
+    /// What happened.
     UsbChange change;
+    /// The device it happened to.
     UsbDevice device;
 };
 

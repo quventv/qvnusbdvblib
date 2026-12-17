@@ -5,16 +5,20 @@
 #include "support/captured_error.hpp"
 #include "support/check.hpp"
 #include "support/simulated_transport.hpp"
-
 #include "usb/libusb_transport.hpp"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <semaphore>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -29,20 +33,29 @@ using qvn::testing::SimulatedTransport;
 
 namespace {
 
+/// Writes nothing below an error.
 const qvn::Log quiet(qvn::LogLevel::error);
 
+/// The endpoint the stream arrives on.
 constexpr std::uint8_t stream_endpoint = 0x84;
+/// The setup of a control read of eight bytes.
 constexpr std::array<std::uint8_t, 8> read_setup{0xC0, 0, 0, 0, 0, 0, 8, 0};
+/// The setup of a control write of eight bytes.
 constexpr std::array<std::uint8_t, 8> write_setup{0x40, 0, 0, 0, 0, 0, 8, 0};
 
 /// Fills what it is asked for with a counter, unless told to stay silent or to answer short.
 class Counter final : public Peripheral {
 public:
+    /// Whether the device answers nothing.
     std::atomic<bool> silent = false;
+    /// Whether a control transfer has reached the device.
     std::atomic<bool> asked_for_control = false;
+    /// How many bytes short an answer falls.
     std::atomic<std::uint32_t> shortfall = 0;
+    /// The bytes of the last write.
     std::vector<std::uint8_t> received;
 
+    /// @inheritdoc
     std::optional<Answer> answer(const qvn_usb_request& request) override
     {
         if (request.type == QVN_USB_CONTROL) {
@@ -68,10 +81,13 @@ public:
     }
 
 private:
+    /// The byte the next answer starts counting from.
     std::uint8_t _next = 1;
 };
 
 /// A bulk read of the stream endpoint.
+/// @param buffer Where the bytes go.
+/// @return The request.
 qvn_usb_request bulk_read(std::span<std::uint8_t> buffer)
 {
     qvn_usb_request request{};
@@ -84,12 +100,21 @@ qvn_usb_request bulk_read(std::span<std::uint8_t> buffer)
 
 /// One bulk read that records how it ended.
 struct Read {
+    /// Where the bytes go.
     std::array<std::uint8_t, 64> buffer{};
+    /// The transfer.
     std::shared_ptr<Transfer> transfer = std::make_shared<Transfer>();
+    /// How many times the read has completed.
     std::atomic<int> completions = 0;
+    /// How the last completion ended.
     std::atomic<qvn_usb_status> status = QVN_USB_FAILED;
+    /// The bytes of the last completion.
     std::atomic<std::uint32_t> length = 0;
 
+    /// Submits the read.
+    /// @param transport The transport.
+    /// @param timeout The time the device has, zero for no limit.
+    /// @return Whether the transport accepted it.
     qvn_usb_status submit(qvn::UsbTransport& transport, std::chrono::milliseconds timeout = 0ms)
     {
         return transport.submit(transfer, bulk_read(buffer), timeout, [this](qvn_usb_status ended, std::uint32_t actual) {
@@ -250,12 +275,19 @@ void kill_from_a_completion_writes_no_refusal()
 
 /// A log whose window is measured by a clock the case moves, so that no case waits for one.
 struct TimedLog {
+    /// The time the log reads.
     std::shared_ptr<std::chrono::steady_clock::time_point> now = std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
+    /// The log, whose window follows the time above.
     qvn::Log log{qvn::LogLevel::info, std::make_shared<qvn::RepeatLimit>(1s, [clock = now] { return *clock; })};
 
+    /// Moves the time forward.
+    /// @param time How far.
     void advance(std::chrono::milliseconds time) const { *now += time; }
 };
 
+/// @param written Text.
+/// @param line A line.
+/// @return How many times the line occurs in the text.
 std::size_t count_of(const std::string& written, std::string_view line)
 {
     std::size_t found = 0;
@@ -536,7 +568,6 @@ void many_threads()
     }
 }
 
-/// All that can be shown of the libusb transport without a device.
 void an_alternate_setting_reaches_the_device()
 {
     Counter device;
@@ -547,6 +578,7 @@ void an_alternate_setting_reaches_the_device()
           "each interface to keep its own");
 }
 
+/// All that can be shown of the libusb transport without a device.
 void libusb_refuses_an_absent_device()
 {
     // No bus has 255 devices, so nothing sits here.

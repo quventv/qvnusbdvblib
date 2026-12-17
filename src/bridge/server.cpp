@@ -34,31 +34,48 @@ namespace {
 using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
+/// How many connections may wait to say who they are.
 constexpr std::size_t opening_places = 4;
+/// The unread bytes of replies after which the control client is dropped.
 constexpr std::size_t control_backlog = 64U * 1024U;
+/// How often the demodulator is asked what it receives.
 constexpr auto signal_interval = std::chrono::milliseconds(50);
-// A tuned tuner is drained often, an idle one rarely.
+/// How long a turn waits for activity while a tuner is tuned; a tuned tuner is drained often.
 constexpr int tuned_wait_ms = 2;
+/// How long a turn waits for activity while the tuner is idle; an idle one is read rarely.
 constexpr int idle_wait_ms = 20;
-// Bounded, so a fast multiplex cannot starve connections.
+/// How many reads of the tuner a turn makes, so that a fast multiplex cannot starve connections.
 constexpr int reads_per_turn = 32;
-// About 64 KiB at most for each read.
+/// How many packets a read takes, about 64 KiB at most.
 constexpr std::size_t packets_per_read = 348;
+/// How many connections the listening socket queues.
 constexpr int accept_backlog = 8;
+/// The send buffer of a client socket.
 constexpr int send_buffer_bytes = 256 * 1024;
+/// How many bytes are read from a client at a time.
 constexpr std::size_t read_chunk = 4096;
-// Files and sockets are made for their owner alone.
+/// The mask that makes a socket for its owner alone.
 constexpr mode_t owner_only_umask = 0177;
+/// The mode of the lock file, for its owner alone.
 constexpr mode_t owner_only_file = 0600;
+/// The highest physical layer pipe.
 constexpr std::uint64_t highest_plp = 255;
 
+/// The lowest centre frequency a tune may name, in hertz.
 constexpr std::uint32_t lowest_frequency = 42'000'000;
+/// The highest centre frequency a tune may name, in hertz.
 constexpr std::uint32_t highest_frequency = 1'002'000'000;
+/// The lowest symbol rate a cable tune may name, in bauds.
 constexpr std::uint32_t lowest_symbol_rate = 100'000;
+/// The highest symbol rate a cable tune may name, in bauds.
 constexpr std::uint32_t highest_symbol_rate = 12'000'000;
+/// The channel widths a terrestrial tune may name, in hertz.
 constexpr std::array<std::uint32_t, 6> bandwidths{1'712'000, 5'000'000, 6'000'000, 7'000'000, 8'000'000, 10'000'000};
+/// The members a tune request may hold.
 constexpr auto request_fields = std::to_array<std::string_view>({"id", "command", "delivery_system", "frequency_hz", "bandwidth_hz", "symbol_rate", "plp"});
 
+/// @param state A state of the tuner.
+/// @return The level its entry is logged at.
 LogLevel level_of(Server::State state) noexcept
 {
     using State = Server::State;
@@ -73,6 +90,8 @@ LogLevel level_of(Server::State state) noexcept
     std::unreachable();
 }
 
+/// @param state A state of the tuner.
+/// @return The name the protocol writes it as.
 std::string_view name_of(Server::State state) noexcept
 {
     using State = Server::State;
@@ -87,18 +106,21 @@ std::string_view name_of(Server::State state) noexcept
     std::unreachable();
 }
 
+/// @param range What the tuner states, if it does.
 /// @return A range as the protocol writes it, or null where the tuner gave none.
 Json range_of(const std::optional<Range>& range)
 {
     return range ? Json{{"min", range->min}, {"max", range->max}} : Json(nullptr);
 }
 
+/// @param identifier A USB identifier, if the tuner knows it.
 /// @return A USB identifier as four lowercase hexadecimal digits, or null for none.
 Json identifier_of(const std::optional<std::uint16_t>& identifier)
 {
     return identifier ? Json(std::format("{:04x}", *identifier)) : Json(nullptr);
 }
 
+/// @param flag A fact the tuner may not know.
 /// @return A fact the tuner may not know, as the protocol writes it: true, false or null.
 Json flag_of(const std::optional<bool>& flag)
 {
@@ -106,6 +128,9 @@ Json flag_of(const std::optional<bool>& flag)
 }
 
 /// Writes what a client of a version is told of the tuner itself.
+/// @param message The message the name and the systems are written to.
+/// @param tuner The tuner.
+/// @param peer The version of the client.
 void identify(Json& message, const Tuner& tuner, PeerProtocol peer)
 {
     const DeliveryTable table;
@@ -121,6 +146,8 @@ void identify(Json& message, const Tuner& tuner, PeerProtocol peer)
 }
 
 /// Writes what the tuner says of itself, which a version 3 client reads to describe the device.
+/// @param message The message the capabilities are written to.
+/// @param tuner The tuner.
 void describe(Json& message, const Tuner& tuner)
 {
     const Capabilities capabilities = tuner.capabilities();
@@ -143,12 +170,16 @@ std::string last_error()
     return std::error_code(errno, std::generic_category()).message();
 }
 
+/// @param path A path.
 /// @return The name of the file a path ends in, without the folders of the person who owns them.
 std::string file_name_of(const std::string& path)
 {
     return std::filesystem::path(path).filename().string();
 }
 
+/// Makes a descriptor non-blocking.
+/// @param descriptor The descriptor.
+/// @return Whether it was made.
 bool set_non_blocking(int descriptor) noexcept
 {
     const int flags = ::fcntl(descriptor, F_GETFL, 0);
@@ -158,6 +189,7 @@ bool set_non_blocking(int descriptor) noexcept
 /// A descriptor closed with its scope unless taken.
 class Held final {
 public:
+    /// @param descriptor The descriptor to close, or a negative number for none.
     explicit Held(int descriptor) noexcept : _descriptor(descriptor) {}
     Held(const Held&) = delete;
     Held& operator=(const Held&) = delete;
@@ -169,13 +201,20 @@ public:
             ::close(_descriptor);
         }
     }
+    /// @return The descriptor, which stays held.
     [[nodiscard]] int get() const noexcept { return _descriptor; }
+    /// @return The descriptor, which is no longer closed with the scope.
     [[nodiscard]] int take() noexcept { return std::exchange(_descriptor, -1); }
 
 private:
+    /// The descriptor, or a negative number once it is taken.
     int _descriptor;
 };
 
+/// @param message A message.
+/// @param field The member to read.
+/// @param lowest The lowest value that passes.
+/// @param highest The highest value that passes.
 /// @return The unsigned number a message holds in a field, or nothing when the field is absent, is not one, or lies outside the range.
 std::optional<std::uint64_t> number_in(const Json& message, const std::string& field, std::uint64_t lowest, std::uint64_t highest)
 {
@@ -187,6 +226,7 @@ std::optional<std::uint64_t> number_in(const Json& message, const std::string& f
     return value < lowest || value > highest ? std::nullopt : std::optional(value);
 }
 
+/// @param message A tune request.
 /// @return The frequency a message names, or the name of the field if it is wrong.
 std::expected<std::uint32_t, std::string> frequency_of(const Json& message)
 {
@@ -197,6 +237,9 @@ std::expected<std::uint32_t, std::string> frequency_of(const Json& message)
     return static_cast<std::uint32_t>(*frequency);
 }
 
+/// @param message A tune request.
+/// @param row The delivery system it names.
+/// @param frequency The frequency it names.
 /// @return A terrestrial tune from a message, or the name of the field that is wrong.
 std::expected<TuneRequest, std::string> terrestrial_request(const Json& message, const DeliveryRow& row, std::uint32_t frequency)
 {
@@ -219,6 +262,8 @@ std::expected<TuneRequest, std::string> terrestrial_request(const Json& message,
     return TuneRequest(tune);
 }
 
+/// @param message A tune request.
+/// @param frequency The frequency it names.
 /// @return A cable tune from a message, or the name of the field that is wrong.
 std::expected<TuneRequest, std::string> cable_request(const Json& message, std::uint32_t frequency)
 {
@@ -236,6 +281,8 @@ std::expected<TuneRequest, std::string> cable_request(const Json& message, std::
     return TuneRequest(CableTune{.frequency_hz = frequency, .symbol_rate = static_cast<std::uint32_t>(*rate)});
 }
 
+/// @param message A tune request.
+/// @param peer The version of the client.
 /// @return A tune request from a message, or the name of the field that is wrong.
 std::expected<TuneRequest, std::string> tune_request(const Json& message, PeerProtocol peer)
 {
@@ -265,6 +312,7 @@ std::expected<TuneRequest, std::string> tune_request(const Json& message, PeerPr
     std::unreachable();
 }
 
+/// @param path The path of a socket.
 /// @return The address of a path, or why the path cannot be one.
 std::expected<sockaddr_un, std::string> address_of(const std::string& path)
 {
@@ -277,6 +325,7 @@ std::expected<sockaddr_un, std::string> address_of(const std::string& path)
     return address;
 }
 
+/// @param path The path of a socket.
 /// @return The lock file of a path, held, or why it cannot be had.
 std::expected<Held, std::string> take_lock(const std::string& path)
 {
@@ -293,6 +342,9 @@ std::expected<Held, std::string> take_lock(const std::string& path)
     return lock;
 }
 
+/// @param log Where the replacement is told.
+/// @param path The path of a socket.
+/// @param address The address of the path.
 /// @return Nothing once the path holds no socket a server uses, or why it does.
 std::expected<void, std::string> clear_leftover(const Log& log, const std::string& path, const sockaddr_un& address)
 {
@@ -322,6 +374,8 @@ std::expected<void, std::string> clear_leftover(const Log& log, const std::strin
     return {};
 }
 
+/// @param path The path of a socket.
+/// @param address The address of the path.
 /// @return A listening, non-blocking descriptor on the path, or why there is none.
 std::expected<int, std::string> bind_listener(const std::string& path, const sockaddr_un& address)
 {
@@ -349,17 +403,26 @@ std::expected<int, std::string> bind_listener(const std::string& path, const soc
 
 /// What the one client is doing with the tuner.
 struct Server::Session {
+    /// The state of the tuner.
     State state = State::idle;
+    /// When a tune that has not locked becomes no signal.
     Clock::time_point lock_deadline{};
+    /// When the demodulator is asked again what it receives.
     Clock::time_point next_signal{};
+    /// Whether the demodulator has answered since the last tune.
     bool demodulator_answered = false;
     /// Whether the demodulator sees a carrier, once it has said so since the last tune.
     std::optional<bool> carrier;
+    /// Since when the demodulator has not answered, while it does not.
     std::optional<Clock::time_point> failing_since;
+    /// The bytes passed to the stream client.
     std::uint64_t streamed = 0;
+    /// The bytes read while no stream client was there.
     std::uint64_t discarded = 0;
+    /// How many times the driver dropped data.
     std::uint64_t overflows = 0;
 
+    /// @return Whether a tune is under way, locked or not.
     [[nodiscard]] bool tuned() const noexcept
     {
         return state == State::tuning || state == State::locked || state == State::no_signal;
@@ -369,14 +432,20 @@ struct Server::Session {
 /// A client socket with what it has said and what it has yet to be told.
 class Server::Connection final {
 public:
+    /// @param descriptor The socket, which the connection closes.
+    /// @param opened When the socket was accepted.
     Connection(int descriptor, Clock::time_point opened) noexcept : _descriptor(descriptor), _opened(opened) {}
     Connection(const Connection&) = delete;
     Connection& operator=(const Connection&) = delete;
     ~Connection() { ::close(_descriptor); }
 
+    /// @return The socket.
     [[nodiscard]] int descriptor() const noexcept { return _descriptor; }
+    /// @return When the socket was accepted.
     [[nodiscard]] Clock::time_point opened() const noexcept { return _opened; }
+    /// @return Whether the connection is to be closed once what is queued has left.
     [[nodiscard]] bool closing() const noexcept { return _closing; }
+    /// @return The bytes queued and not yet taken by the socket.
     [[nodiscard]] std::size_t backlog() const noexcept { return _outbound.size() - _sent; }
 
     /// Marks the connection to be closed once what is queued has had one chance to leave.
@@ -413,10 +482,15 @@ public:
         return (end == std::string::npos ? _inbound.size() : end) >= largest_message;
     }
 
+    /// @return Whether bytes have arrived that no line has taken.
     [[nodiscard]] bool has_input() const noexcept { return !_inbound.empty(); }
 
+    /// Queues bytes to send.
+    /// @param bytes The bytes.
     void queue(std::span<const std::uint8_t> bytes) { _outbound.insert(_outbound.end(), bytes.begin(), bytes.end()); }
 
+    /// Queues a message as one line.
+    /// @param message The message.
     void send(const Json& message)
     {
         const std::string text = message.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n";
@@ -452,11 +526,17 @@ public:
     }
 
 private:
+    /// The socket.
     int _descriptor;
+    /// When the socket was accepted.
     Clock::time_point _opened;
+    /// Whether the connection is to be closed once what is queued has left.
     bool _closing = false;
+    /// What has arrived and no line has taken.
     std::string _inbound;
+    /// What is queued to send.
     std::vector<std::uint8_t> _outbound;
+    /// How much of the queue the socket has taken.
     std::size_t _sent = 0;
 };
 
@@ -676,6 +756,8 @@ void Server::handle(Connection& connection, const std::string& line)
 /// A client's opening line, read and answered: refused with the reason, or taken in as the control or the stream.
 class Server::Admission final {
 public:
+    /// @param server The server that takes the connection in.
+    /// @param connection The connection that sent the line.
     Admission(Server& server, Connection& connection) noexcept : _server(server), _connection(connection) {}
 
     /// @param line The opening line the connection sent.
@@ -690,10 +772,15 @@ public:
 private:
     /// What a well-formed opening asks for.
     struct Opening {
+        /// The version the client opened with.
         PeerProtocol peer;
+        /// Whether it opens the control connection and not the stream.
         bool control;
     };
 
+    /// Answers that the opening was refused, and closes the connection once the answer has left.
+    /// @param error The code of the refusal.
+    /// @param reply What the answer holds beside the refusal.
     void refuse(const char* error, Json reply = Json::object())
     {
         _server._log.write(LogLevel::info, "a connection was refused: {}", error);
@@ -704,6 +791,7 @@ private:
         _connection.close_after_flush();
     }
 
+    /// @param message The opening message.
     /// @return What the opening asks for, or nothing after the refusal it was answered with.
     [[nodiscard]] std::optional<Opening> read(const Json& message)
     {
@@ -741,6 +829,8 @@ private:
         return Opening{peer, control};
     }
 
+    /// Takes the connection in as the control or the stream and answers the opening.
+    /// @param opening What the opening asks for.
     void admit(const Opening& opening)
     {
         auto& opened = _server._opening;
@@ -765,7 +855,9 @@ private:
         }
     }
 
+    /// The server that takes the connection in.
     Server& _server;
+    /// The connection that sent the line.
     Connection& _connection;
 };
 
@@ -777,8 +869,11 @@ void Server::handle_opening(Connection& connection, const std::string& line)
 /// One request of the control client, answered by the command it names.
 class Server::Request final {
 public:
+    /// @param server The server that answers.
+    /// @param line The line the control client sent.
     Request(Server& server, const std::string& line) : _server(server), _message(Json::parse(line, nullptr, false)) {}
 
+    /// Answers the request.
     void run()
     {
         if (!_message.is_object()) {
@@ -797,9 +892,11 @@ public:
     }
 
 private:
+    /// A command the client may name.
     using Handler = void (Request::*)();
 
     /// Answers that the request was refused, and why.
+    /// @param error The code of the refusal.
     void answer(const char* error)
     {
         _server._log.write(LogLevel::debug, "a request was refused: {}", error);
@@ -814,6 +911,7 @@ private:
         _server._control->send(_reply);
     }
 
+    /// Answers `info`: what the tuner is and what it receives.
     void info()
     {
         identify(_reply, _server._tuner, _server._control_protocol);
@@ -824,6 +922,7 @@ private:
         succeed();
     }
 
+    /// Answers `status`: the state, the counts and the measures.
     void status()
     {
         Session& session = *_server._session;
@@ -849,6 +948,7 @@ private:
         succeed();
     }
 
+    /// Answers `stop`: stops the tuner.
     void stop()
     {
         Session& session = *_server._session;
@@ -862,6 +962,7 @@ private:
         succeed();
     }
 
+    /// Answers `tune`: checks the request and tunes.
     void tune()
     {
         Session& session = *_server._session;
@@ -902,11 +1003,15 @@ private:
         succeed();
     }
 
+    /// The commands, by name.
     static constexpr std::array<std::pair<std::string_view, Handler>, 4> commands{{
         {"info", &Request::info}, {"status", &Request::status}, {"stop", &Request::stop}, {"tune", &Request::tune}}};
 
+    /// The server that answers.
     Server& _server;
+    /// The request.
     const Json _message;
+    /// The answer, built while the request is carried out.
     Json _reply{{"ok", false}};
 };
 

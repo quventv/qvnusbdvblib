@@ -12,6 +12,7 @@ namespace qvn {
 
 namespace {
 
+/// @param request An isochronous request.
 /// @return Whether the packets of an isochronous request exist and their lengths together stay inside its buffer.
 bool packets_fit(const qvn_usb_request& request) noexcept
 {
@@ -194,8 +195,11 @@ qvn_usb_status UsbTransport::control(std::span<const std::uint8_t, 8> setup, std
 
     // Shared, so the completion thread may still be in release().
     struct Outcome {
+        /// Released when the transfer ends.
         std::binary_semaphore completed{0};
+        /// How the transfer ended.
         qvn_usb_status status = QVN_USB_FAILED;
+        /// The bytes transferred.
         std::uint32_t actual_length = 0;
     };
     const auto outcome = std::make_shared<Outcome>();

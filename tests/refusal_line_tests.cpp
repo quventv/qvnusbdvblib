@@ -2,9 +2,8 @@
 /// @file
 /// The line a refused command line is logged in: its code, its option, and no path.
 
-#include "support/check.hpp"
-
 #include "refusal_line.hpp"
+#include "support/check.hpp"
 
 #include <string>
 

@@ -14,6 +14,7 @@ public:
     /// @param options The options of the program.
     explicit DevicesCommand(const OptionSet& options) : DeclaredForm("devices", "devices [--log <level>]", JsonUse::never, false, {&options.log}, {}) {}
 
+    /// @inheritdoc
     [[nodiscard]] int run(const Log& log, const Invocation& invocation) const override;
 };
 

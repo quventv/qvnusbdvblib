@@ -2,16 +2,15 @@
 /// @file
 /// Runs the unmodified probe code of the hosted drivers against scripted chips. One case per argument.
 
-#include <qvnusbdvb/device.h>
-#include <qvnusbdvb/kernel.h>
-#include <qvnusbdvb/usb.h>
-
-#include "kernel_messages.hpp"
-
 #include "kernel/solohd_chips.h"
+#include "kernel_messages.hpp"
 #include "support/captured_error.hpp"
 #include "support/check.hpp"
 #include "support/chips.hpp"
+
+#include <qvnusbdvb/device.h>
+#include <qvnusbdvb/kernel.h>
+#include <qvnusbdvb/usb.h>
 
 #include <algorithm>
 #include <array>
@@ -20,8 +19,8 @@
 #include <cstdint>
 #include <format>
 #include <map>
-#include <string>
 #include <span>
+#include <string>
 #include <string_view>
 #include <tuple>
 
@@ -53,6 +52,12 @@ public:
 
 private:
     /// Answers one message; an address without a chip is not acknowledged.
+    /// @param context The bus.
+    /// @param address The 7-bit address.
+    /// @param read Non-zero to read from the chip.
+    /// @param data The bytes of the message.
+    /// @param length The number of bytes.
+    /// @return Zero, or a negative errno when the address is not acknowledged.
     static int transfer(void* context, std::uint16_t address, int read, std::uint8_t* data, std::uint16_t length)
     {
         const auto& chips = static_cast<ScriptedBus*>(context)->_chips;
@@ -72,6 +77,7 @@ private:
         return 0;
     }
 
+    /// The chips, by address.
     std::map<std::uint16_t, Chip*> _chips;
 };
 

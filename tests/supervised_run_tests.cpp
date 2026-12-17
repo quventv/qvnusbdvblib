@@ -3,10 +3,9 @@
 /// Running work until the process ends, and the status that follows. One case per argument; no signal reaches the process
 /// except in the case that is about them.
 
-#include "support/check.hpp"
-
 #include "exit_status.hpp"
 #include "supervised_run.hpp"
+#include "support/check.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -15,6 +14,7 @@
 #include <mutex>
 #include <stop_token>
 #include <thread>
+#include <utility>
 
 using qvn::testing::check;
 using qvn::testing::eventually;
@@ -25,18 +25,21 @@ namespace {
 /// A wait that ends when the case says so, or when the run ends the process.
 class ScriptedWaiter final : public qvn::SignalWaiter {
 public:
+    /// @inheritdoc
     [[nodiscard]] int wait() override
     {
         std::unique_lock lock(_mutex);
         _woken.wait(lock, [this] { return _signal != 0; });
         return _signal;
     }
+    /// @inheritdoc
     void end() override
     {
         ++_ended;
         deliver(SIGTERM);
     }
     /// Ends the wait as a signal would.
+    /// @param signal The signal.
     void deliver(int signal)
     {
         {
@@ -45,21 +48,29 @@ public:
         }
         _woken.notify_all();
     }
+    /// @return How many times the run ended the process.
     [[nodiscard]] int ended() const noexcept { return _ended; }
 
 private:
+    /// Guards the signal.
     std::mutex _mutex;
+    /// Signalled when the wait may end.
     std::condition_variable _woken;
+    /// The signal that ended the wait, or zero.
     int _signal = 0;
+    /// How many times the run ended the process.
     std::atomic<int> _ended = 0;
 };
 
 /// What the case holds while the run is under way on its own thread.
 struct Running {
+    /// Whether the work was asked to stop and has.
     std::atomic<bool> stopped = false;
+    /// Whether the work has begun.
     std::atomic<bool> started = false;
 };
 
+/// @return A supervision that watches nothing.
 qvn::SupervisedRun::Supervision nobody()
 {
     return [](std::function<void()>) { return std::jthread(); };

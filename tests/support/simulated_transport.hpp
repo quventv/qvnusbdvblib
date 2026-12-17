@@ -6,10 +6,17 @@
 
 #include "usb/transport.hpp"
 
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
+#include <stop_token>
+#include <thread>
 
 namespace qvn::testing {
 
@@ -18,7 +25,9 @@ class Peripheral {
 public:
     /// The end of a transfer.
     struct Answer {
+        /// How the transfer ended.
         qvn_usb_status status = QVN_USB_OK;
+        /// The bytes transferred.
         std::uint32_t actual_length = 0;
     };
 
@@ -41,9 +50,11 @@ public:
     /// @param description The descriptors the device shows.
     SimulatedTransport(const Log& log, Peripheral& peripheral, const qvn_usb_description& description = {});
 
-    [[nodiscard]] qvn_usb_status describe(qvn_usb_description& description) override;
-
+    /// Stops the device thread and shuts the transport down.
     ~SimulatedTransport() override;
+
+    /// @inheritdoc
+    [[nodiscard]] qvn_usb_status describe(qvn_usb_description& description) override;
 
     /// Removes the device: what is under way ends with QVN_USB_DISCONNECTED, as does everything after.
     void unplug();
@@ -70,28 +81,48 @@ public:
 private:
     /// A transfer the device has not answered yet.
     struct Pending {
+        /// The transfer.
         Transfer* transfer;
+        /// When the transfer times out, or nothing for no limit.
         std::optional<std::chrono::steady_clock::time_point> deadline;
+        /// Whether the transfer was asked to end early.
         bool aborted = false;
     };
 
+    /// @inheritdoc
     [[nodiscard]] qvn_usb_status start(Transfer& transfer) override;
+    /// @inheritdoc
     void abort(Transfer& transfer) override;
+    /// @inheritdoc
     [[nodiscard]] qvn_usb_status select_alternate(std::uint8_t interface_number, std::uint8_t alternate) override;
+    /// @inheritdoc
     [[nodiscard]] qvn_usb_status reset_halt(std::uint8_t endpoint) override;
 
+    /// Asks the peripheral about every transfer under way until asked to stop.
+    /// @param stop The request to stop.
     void run(const std::stop_token& stop);
 
+    /// What answers.
     Peripheral& _peripheral;
+    /// The descriptors the device shows.
     const qvn_usb_description _description;
+    /// Guards the state of the device.
     mutable std::mutex _device_lock;
+    /// Signalled when there is new work.
     std::condition_variable_any _work;
+    /// Signalled after each pass.
     mutable std::condition_variable_any _passed;
+    /// How many passes the device thread has made.
     std::uint64_t _passes = 0;
+    /// The transfers the device has not ended.
     std::deque<Pending> _pending;
+    /// The endpoints that are halted.
     std::set<std::uint8_t> _stalled;
+    /// The alternate setting last selected on each interface.
     std::map<std::uint8_t, std::uint8_t> _alternates;
+    /// Whether the device was removed.
     bool _unplugged = false;
+    /// Asks the peripheral.
     std::jthread _device;
 };
 

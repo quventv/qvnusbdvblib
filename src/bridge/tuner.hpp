@@ -24,6 +24,7 @@ inline constexpr std::size_t transport_packet_size = 188;
 struct TerrestrialTune {
     /// DVB-T or DVB-T2.
     Delivery delivery = Delivery::dvbt;
+    /// The centre frequency in hertz.
     std::uint32_t frequency_hz = 0;
     /// The channel bandwidth.
     std::uint32_t bandwidth_hz = 0;
@@ -33,6 +34,7 @@ struct TerrestrialTune {
 
 /// A cable carrier: a symbol rate, the modulation and the error correction being the demodulator's to detect.
 struct CableTune {
+    /// The centre frequency in hertz.
     std::uint32_t frequency_hz = 0;
     /// The symbol rate in bauds.
     std::uint32_t symbol_rate = 0;
@@ -63,16 +65,28 @@ public:
     [[nodiscard]] const CableTune* cable() const noexcept { return std::get_if<CableTune>(&form_); }
 
 private:
+    /// Reads the system a form belongs to.
     struct DeliveryOf {
+        /// @param form A terrestrial form.
+        /// @return Its system.
         [[nodiscard]] Delivery operator()(const TerrestrialTune& form) const noexcept { return form.delivery; }
+        /// @return The system of a cable form.
         [[nodiscard]] Delivery operator()(const CableTune&) const noexcept { return Delivery::dvbc; }
     };
 
+    /// The form the request takes.
     std::variant<TerrestrialTune, CableTune> form_;
 };
 
 /// What the demodulator receives.
-enum class Signal { none, carrier, locked };
+enum class Signal {
+    /// Nothing is received.
+    none,
+    /// A carrier is seen, but the demodulator has not locked.
+    carrier,
+    /// The demodulator has locked.
+    locked,
+};
 
 /// What the driver measures of the signal, each only where it states it.
 struct Measures {
@@ -86,17 +100,21 @@ struct Measures {
 
 /// An inclusive range of a quantity, the lower end not above the higher.
 struct Range {
+    /// The lower end.
     std::uint32_t min = 0;
+    /// The higher end.
     std::uint32_t max = 0;
 };
 
 /// What a tuner says of itself, before any tuning; each field is nothing where the tuner does not know it.
 struct Capabilities {
-    /// The USB identifiers of the device.
+    /// The USB vendor identifier of the device.
     std::optional<std::uint16_t> vendor_id = std::nullopt;
+    /// The USB product identifier of the device.
     std::optional<std::uint16_t> product_id = std::nullopt;
-    /// The bus the device is on, and the ports from the root hub to it; empty where the system does not say.
+    /// The bus the device is on; nothing where the system does not say.
     std::optional<std::uint8_t> bus = std::nullopt;
+    /// The ports from the root hub to the device; empty where the system does not say.
     std::vector<std::uint8_t> port_path = {};
     /// The serial number string of the device.
     std::optional<std::string> serial = std::nullopt;
@@ -133,6 +151,7 @@ struct TunerData {
 /// One tuner. Called from one thread; no call waits for reception.
 class Tuner {
 public:
+    /// Makes a tuner.
     Tuner() = default;
     Tuner(const Tuner&) = delete;
     Tuner& operator=(const Tuner&) = delete;

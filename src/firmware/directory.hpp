@@ -38,7 +38,9 @@ public:
     [[nodiscard]] std::expected<std::vector<std::uint8_t>, FirmwareError> read(std::string_view name) const;
 
 private:
+    /// Where refusals are written.
     const Log* _log;
+    /// The folder, or nothing when the user named none.
     std::optional<std::filesystem::path> _path;
 };
 

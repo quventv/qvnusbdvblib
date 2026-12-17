@@ -2,19 +2,24 @@
 /// @file
 /// The firmware folder against names and files it must refuse. One case per argument.
 
+#include "firmware/directory.hpp"
 #include "support/captured_error.hpp"
 #include "support/check.hpp"
 #include "support/temporary_folder.hpp"
 
-#include "firmware/directory.hpp"
-
 #include <qvnusbdvb/firmware.h>
 
+#include <unistd.h>
+
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
-#include <unistd.h>
+#include <string_view>
+#include <vector>
 
 using qvn::FirmwareDirectory;
 using qvn::FirmwareError;
@@ -23,11 +28,13 @@ using qvn::testing::check;
 
 namespace {
 
+/// Writes nothing below an error.
 const qvn::Log quiet(qvn::LogLevel::error);
 
 /// A folder removed with the case, holding a file one level up that must not be reachable.
 class Folder final {
 public:
+    /// Makes the folders and the files the cases read.
     Folder()
     {
         std::filesystem::create_directories(firmware() / "inner");
@@ -35,14 +42,19 @@ public:
         write("firmware/inner/nested.fw", "nested");
     }
 
+    /// Writes a file.
+    /// @param relative Its path under the root of the folder.
+    /// @param content What it holds.
     void write(const std::string& relative, const std::string& content) const
     {
         std::ofstream(_root.path() / relative, std::ios::binary) << content;
     }
 
+    /// @return The firmware folder.
     [[nodiscard]] std::filesystem::path firmware() const { return _root.path() / "firmware"; }
 
 private:
+    /// The folder that holds the firmware folder and a file outside it.
     qvn::testing::TemporaryFolder _root{std::filesystem::temp_directory_path() / "qvnusbdvb-loader"};
 };
 

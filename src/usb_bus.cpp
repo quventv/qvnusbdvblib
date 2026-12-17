@@ -16,6 +16,9 @@
 namespace qvn {
 namespace {
 
+/// @param device A device of libusb.
+/// @param descriptor Its descriptor.
+/// @param log Where a device named by its address alone is told, or null.
 /// @return The device libusb holds, as this program describes it.
 UsbDevice describe(libusb_device* device, const libusb_device_descriptor& descriptor, const Log* log)
 {
@@ -31,11 +34,19 @@ UsbDevice describe(libusb_device* device, const libusb_device_descriptor& descri
 
 /// What the callback of libusb has seen and the watching loop has yet to tell.
 struct Inbox {
+    /// Guards the events.
     std::mutex lock;
+    /// The changes seen and not yet told.
     std::vector<UsbEvent> events;
+    /// Where a device without a readable descriptor is told, or null.
     const Log* log = nullptr;
 };
 
+/// The callback libusb calls when a device arrives or leaves; it keeps the change for the watching loop.
+/// @param device The device.
+/// @param event What happened to it.
+/// @param user The inbox.
+/// @return Zero, which keeps the callback registered.
 int collect(libusb_context*, libusb_device* device, libusb_hotplug_event event, void* user)
 {
     libusb_device_descriptor descriptor{};
@@ -55,6 +66,8 @@ int collect(libusb_context*, libusb_device* device, libusb_hotplug_event event, 
 /// The changes libusb reports for as long as the callback stays registered.
 class LibusbChanges final {
 public:
+    /// @param context The context of libusb.
+    /// @param log Where anomalies are written, or null.
     /// @return The source, or the reason the callback could not be registered.
     static std::expected<std::unique_ptr<LibusbChanges>, std::string> start(libusb_context* context, const Log* log)
     {
@@ -72,6 +85,7 @@ public:
 
     LibusbChanges(const LibusbChanges&) = delete;
     LibusbChanges& operator=(const LibusbChanges&) = delete;
+    /// Deregisters the callback.
     ~LibusbChanges()
     {
         if (_registered) {
@@ -79,6 +93,9 @@ public:
         }
     }
 
+    /// Waits for libusb and takes the changes it reported.
+    /// @param wait How long to wait at most; zero does not wait.
+    /// @return The changes since the last call, in order, or why libusb failed.
     std::expected<std::vector<UsbEvent>, std::string> poll(std::chrono::milliseconds wait)
     {
         if (wait > std::chrono::milliseconds::zero()) {
@@ -95,11 +112,17 @@ public:
     }
 
 private:
+    /// @param context The context of libusb.
+    /// @param log Where anomalies are written, or null.
     LibusbChanges(libusb_context* context, const Log* log) noexcept : _context(context) { _inbox.log = log; }
 
+    /// The context of libusb.
     libusb_context* _context;
+    /// What the callback has seen.
     Inbox _inbox;
+    /// The registration of the callback.
     libusb_hotplug_callback_handle _handle{};
+    /// Whether the callback is registered.
     bool _registered = false;
 };
 

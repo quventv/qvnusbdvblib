@@ -2,23 +2,27 @@
 /// @file
 /// Reading the command line of the program: each command with the options it takes and the ones it refuses. One case per argument.
 
+#include "command_line.hpp"
 #include "support/check.hpp"
 
-#include "command_line.hpp"
+#include <sys/types.h>
 
 #include <array>
+#include <expected>
 #include <initializer_list>
 #include <limits>
 #include <set>
+#include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using qvn::CommandForm;
 using qvn::CommandLine;
-using qvn::DeclaredForm;
 using qvn::CommandLineRefusal;
+using qvn::DeclaredForm;
 using qvn::Invocation;
 using qvn::JsonUse;
 using qvn::RefusalKind;
@@ -30,32 +34,40 @@ namespace {
 /// Says that a path is a folder when the case says so, and never asks the disk.
 class ScriptedFolders final : public qvn::FolderCheck {
 public:
+    /// @param folders What every path is said to be.
     explicit ScriptedFolders(bool folders) noexcept : _folders(folders) {}
+    /// @inheritdoc
     [[nodiscard]] bool holds(std::string_view) const override { return _folders; }
 
 private:
+    /// Whether every path is a folder.
     bool _folders;
 };
 
 /// The arguments of a program as `main` receives them: the program name, then the words.
 class Arguments final {
 public:
+    /// @param words The words after the program name.
     Arguments(std::initializer_list<std::string_view> words)
     {
         _texts.emplace_back("qvnusbdvb");
         for (const std::string_view word : words) { _texts.emplace_back(word); }
         for (std::string& text : _texts) { _pointers.push_back(text.data()); }
     }
+    /// @return The arguments as the program receives them.
     [[nodiscard]] std::span<char* const> span() noexcept { return _pointers; }
 
 private:
+    /// The text of each argument.
     std::vector<std::string> _texts;
+    /// A pointer to each text.
     std::vector<char*> _pointers;
 };
 
 /// The four commands with the options the program gives them, over a folder check the case scripts.
 class Program final {
 public:
+    /// @param folders Whether every path is a folder.
     explicit Program(bool folders = true)
         : _folders(folders),
           _firmware(_folders),
@@ -69,27 +81,51 @@ public:
           _line(_commands)
     {
     }
+    /// @param arguments The words of the command line.
+    /// @return What the command line asks for, or why it is refused.
     [[nodiscard]] std::expected<Invocation, CommandLineRefusal> read(Arguments&& arguments) const { return _line.parse(arguments.span()); }
+    /// @return The command line.
     [[nodiscard]] const CommandLine& line() const noexcept { return _line; }
+    /// @return The form of `serve`.
     [[nodiscard]] const CommandForm& serve() const noexcept { return _serve; }
+    /// @return The form of `probe`.
     [[nodiscard]] const CommandForm& probe() const noexcept { return _probe; }
 
 private:
+    /// How a path is told from a folder.
     ScriptedFolders _folders;
+    /// The `--log` option.
     qvn::LogOption _log;
+    /// The `--firmware` option.
     qvn::FirmwareOption _firmware;
+    /// The `--socket` option.
     qvn::SocketOption _socket;
+    /// The `--device` option.
     qvn::DeviceOption _device;
+    /// The `--child` option.
     qvn::ChildOption _child;
+    /// The form of `probe`.
     DeclaredForm _probe;
+    /// The form of `devices`.
     DeclaredForm _devices;
+    /// The form of `serve`.
     DeclaredForm _serve;
+    /// The form of `watch`.
     DeclaredForm _watch;
+    /// The forms as the command line reads them.
     std::array<const CommandForm*, 4> _commands;
+    /// The command line under test.
     CommandLine _line;
 };
 
 /// Checks that a command line is refused for a reason, naming the option and the text.
+/// @param program The commands.
+/// @param arguments The words of the command line.
+/// @param kind The reason.
+/// @param option The option it names.
+/// @param text The text it names.
+/// @param what What the check shows.
+/// @param where Where the case stands.
 void refused(const Program& program, Arguments&& arguments, RefusalKind kind, std::string_view option, std::string_view text,
              std::string_view what, std::source_location where = std::source_location::current())
 {

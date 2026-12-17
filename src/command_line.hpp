@@ -64,6 +64,7 @@ enum class RefusalKind {
 
 /// The refusal of a command line: the reason, the option it concerns and what was written for it.
 struct CommandLineRefusal {
+    /// Why the command line is refused.
     RefusalKind kind;
     /// The option, or the command for the refusals of a command; empty where none applies.
     std::string option;
@@ -75,6 +76,7 @@ struct CommandLineRefusal {
 class FolderCheck {
 public:
     virtual ~FolderCheck() = default;
+
     /// @param path A path.
     /// @return Whether it names a folder that can be examined.
     [[nodiscard]] virtual bool holds(std::string_view path) const = 0;
@@ -91,6 +93,7 @@ public:
 class Option {
 public:
     virtual ~Option() = default;
+
     /// @return The option as it is written, with its dashes.
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
     /// Takes the value of the option.
@@ -108,7 +111,9 @@ protected:
 /// `--log`: the level below which nothing is written.
 class LogOption final : public Option {
 public:
+    /// @inheritdoc
     [[nodiscard]] std::string_view name() const noexcept override { return "--log"; }
+    /// @inheritdoc
     [[nodiscard]] std::expected<void, CommandLineRefusal> take(Invocation& invocation, std::string_view value) const override;
 };
 
@@ -117,41 +122,58 @@ class FirmwareOption final : public Option {
 public:
     /// @param folders How a folder is told from anything else; it outlives the option.
     explicit FirmwareOption(const FolderCheck& folders) noexcept : _folders(folders) {}
+    /// @inheritdoc
     [[nodiscard]] std::string_view name() const noexcept override { return "--firmware"; }
+    /// @inheritdoc
     [[nodiscard]] std::expected<void, CommandLineRefusal> take(Invocation& invocation, std::string_view value) const override;
 
 private:
+    /// How a folder is told from anything else.
     const FolderCheck& _folders;
 };
 
 /// `--socket`: the local socket a command serves.
 class SocketOption final : public Option {
 public:
+    /// @inheritdoc
     [[nodiscard]] std::string_view name() const noexcept override { return "--socket"; }
+    /// @inheritdoc
     [[nodiscard]] std::expected<void, CommandLineRefusal> take(Invocation& invocation, std::string_view value) const override;
 };
 
 /// `--device`: the bus and the address of the device to bind.
 class DeviceOption final : public Option {
 public:
+    /// @inheritdoc
     [[nodiscard]] std::string_view name() const noexcept override { return "--device"; }
+    /// @inheritdoc
     [[nodiscard]] std::expected<void, CommandLineRefusal> take(Invocation& invocation, std::string_view value) const override;
 };
 
 /// `--child`: the process that supervises this one, a positive whole number.
 class ChildOption final : public Option {
 public:
+    /// @inheritdoc
     [[nodiscard]] std::string_view name() const noexcept override { return "--child"; }
+    /// @inheritdoc
     [[nodiscard]] std::expected<void, CommandLineRefusal> take(Invocation& invocation, std::string_view value) const override;
 };
 
 /// Whether a command writes JSON.
-enum class JsonUse { never, optional, required };
+enum class JsonUse {
+    /// The command does not take `--json`.
+    never,
+    /// The command may take `--json`.
+    optional,
+    /// The command cannot do without `--json`.
+    required,
+};
 
 /// What a command of the program declares for its command line: its name, its line of use and the options it takes.
 class CommandForm {
 public:
     virtual ~CommandForm() = default;
+
     /// @return The name the command is given by.
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
     /// @return The line that describes the command and its options, after the program name.
@@ -183,19 +205,31 @@ public:
     DeclaredForm(const DeclaredForm&) = delete;
     DeclaredForm& operator=(const DeclaredForm&) = delete;
 
+    /// @inheritdoc
     [[nodiscard]] std::string_view name() const noexcept override { return _name; }
+    /// @inheritdoc
     [[nodiscard]] std::string_view usage() const noexcept override { return _usage; }
+    /// @inheritdoc
     [[nodiscard]] JsonUse json() const noexcept override { return _json; }
+    /// @inheritdoc
     [[nodiscard]] bool supervised() const noexcept override { return _supervised; }
+    /// @inheritdoc
     [[nodiscard]] std::span<const Option* const> options() const noexcept override { return _options; }
+    /// @inheritdoc
     [[nodiscard]] std::span<const Option* const> required() const noexcept override { return _required; }
 
 private:
+    /// The name the command is given by.
     std::string_view _name;
+    /// The line that describes the command.
     std::string_view _usage;
+    /// Whether the command takes `--json`.
     JsonUse _json;
+    /// Whether the command runs until told to end.
     bool _supervised;
+    /// The options the command takes.
     std::vector<const Option*> _options;
+    /// The options among them that must be given.
     std::vector<const Option*> _required;
 };
 
@@ -219,6 +253,7 @@ private:
     /// @return Whether any command takes it.
     [[nodiscard]] bool known(std::string_view option) const noexcept;
 
+    /// The commands of the program.
     std::span<const CommandForm* const> _commands;
 };
 

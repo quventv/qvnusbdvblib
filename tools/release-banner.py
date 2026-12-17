@@ -82,6 +82,7 @@ PROJECTS = {
     "qvnusbdvblib": Project("qvnusbdvblib", ("#adadad", "#919191", "#757575", "#595959", "#3d3d3d", "#212121")),
 }
 
+
 @dataclass(frozen=True)
 class Icon:
     """One icon of a section: its file name, its label, the colour of its plate, the colour of its glyph and the glyph as path data."""
@@ -178,6 +179,7 @@ class Outline:
         return box.bounds
 
     def _name(self, character: str) -> str:
+        """Gives the name of the glyph of a character, or ends the run when the font has none."""
         name = self.cmap.get(ord(character))
         if name is None:
             raise SystemExit(f"The font has no glyph for {character!r}.")
@@ -267,7 +269,7 @@ def tags() -> list[tuple[str, str]]:
     listed = subprocess.run(["git", "tag", "--list", "v*", "--sort=creatordate"], capture_output=True, text=True, check=True).stdout.split()
     found = []
     for tag in listed:
-        if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        if not re.fullmatch(r"v\d+\.\d+\.\d+(-rc\d{2})?", tag):
             continue
         date = subprocess.run(["git", "log", "-1", "--format=%cs", tag], capture_output=True, text=True, check=True).stdout.strip()
         found.append((tag[1:], date))
@@ -293,8 +295,8 @@ def main(arguments: list[str]) -> int:
         parser.error("--project names the banner to draw")
     if given.tags == bool(given.version):
         parser.error("name either --version and --date, or --tags")
-    if given.version and not (given.date and re.fullmatch(r"\d+\.\d+\.\d+", given.version) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", given.date)):
-        parser.error("--version is like 0.5.4 and --date like 2026-12-09")
+    if given.version and not (given.date and re.fullmatch(r"\d+\.\d+\.\d+(-rc\d{2})?", given.version) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", given.date)):
+        parser.error("--version is like 0.5.4 or 0.9.9-rc01 and --date like 2026-12-09")
     display = load_font(find_font("QVN_FONT_BRICOLAGE", ("BricolageGrotesque-ExtraBold.ttf", "BricolageGrotesque[opsz,wdth,wght].ttf")), 800)
     label = load_font(find_font("QVN_FONT_BAHNSCHRIFT", ("bahnschrift.ttf",)), None)
     project = PROJECTS[given.project]

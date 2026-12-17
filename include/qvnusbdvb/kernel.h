@@ -33,7 +33,9 @@ const char *qvn_usb_driver_for(uint16_t vendor, uint16_t product);
 
 /** A USB device a hosted driver lists in its table. */
 struct qvn_supported_device {
+	/** The USB vendor identifier. */
 	uint16_t vendor;
+	/** The USB product identifier. */
 	uint16_t product;
 	/** The name of the driver that lists it; valid for the life of the program. */
 	const char *driver;

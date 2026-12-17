@@ -6,14 +6,15 @@
 
 #include "temporary_folder.hpp"
 
-#include <cstdio>
 #include <fcntl.h>
+#include <unistd.h>
+
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
 #include <string>
-#include <unistd.h>
 
 namespace qvn::testing {
 
@@ -32,8 +33,11 @@ namespace qvn::testing {
     }
     // Restores standard error however the action ends.
     struct Restore {
+        /// The descriptor that holds the standard error that was.
         int kept;
+        /// The file the standard error is aside to.
         int file;
+        /// Puts the standard error back.
         ~Restore()
         {
             std::fflush(stderr);

@@ -15,6 +15,7 @@ esac
 ]=])
 file(CHMOD "${program}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 
+# Runs the script against a fake driver.
 function(check_case name probe serve text expected diagnostic)
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env "QVN_PROBE_EXIT=${probe}" "QVN_SERVE_EXIT=${serve}" "QVN_SERVE_TEXT=${text}"
         "${CMAKE_COMMAND}" "-DPROGRAM=${program}" -P "${SCRIPT}"

@@ -43,7 +43,12 @@ struct UsbDevice {
 };
 
 /// What happened to a device.
-enum class UsbChange { arrived, left };
+enum class UsbChange {
+    /// The device is attached.
+    arrived,
+    /// The device is gone.
+    left,
+};
 
 /// A libusb context that lists the attached devices.
 class UsbBus final {
@@ -74,12 +79,17 @@ public:
 private:
     /// Ends a libusb context.
     struct Exit {
+        /// @param context The context to end.
         void operator()(libusb_context* context) const noexcept;
     };
 
+    /// @param log Where progress and failures are written.
+    /// @param context The started context, which the bus ends.
     UsbBus(const Log& log, libusb_context* context) noexcept;
 
+    /// Where progress and failures are written.
     const Log* _log;
+    /// The context of libusb.
     std::unique_ptr<libusb_context, Exit> _context;
 };
 

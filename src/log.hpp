@@ -21,7 +21,18 @@
 namespace qvn {
 
 /// How much a message matters.
-enum class LogLevel { trace, debug, info, warn, error };
+enum class LogLevel {
+    /// What the program does step by step.
+    trace,
+    /// Detail for whoever looks into a fault.
+    debug,
+    /// What the program does, once.
+    info,
+    /// A fault the program goes on after.
+    warn,
+    /// A fault the program cannot go on after.
+    error,
+};
 
 /// Lets one line through a few times in a window and counts the rest, so that a fault that repeats fills no log.
 class RepeatLimit final {
@@ -98,17 +109,27 @@ public:
 private:
     /// What one line has done in its window.
     struct Count {
+        /// When the window of the line began.
         std::chrono::steady_clock::time_point start;
+        /// How many times the line was let through in its window.
         int written;
+        /// How many times the line was held back in its window.
         std::size_t held;
     };
 
+    /// How long a line is counted before it may be written again.
     std::chrono::steady_clock::duration _window;
+    /// Tells the time.
     Clock _clock;
+    /// Guards the counts.
     std::mutex _lock;
+    /// What each line has done in its window.
     std::map<std::string, Count> _seen;
+    /// When the current window of new lines began.
     std::chrono::steady_clock::time_point _opened{};
+    /// How many lines were let in for the first time in the current window.
     std::size_t _fresh = 0;
+    /// How many lines past the limit were held back since the last call.
     std::size_t _refused = 0;
 };
 
@@ -183,7 +204,9 @@ private:
         std::unreachable();
     }
 
+    /// The lowest level written.
     LogLevel _threshold;
+    /// Counts the warnings and errors.
     std::shared_ptr<RepeatLimit> _limit;
 };
 

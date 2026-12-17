@@ -42,7 +42,9 @@ static struct {
 
 /* What a URB needs from the transport; kept in hcpriv from its allocation to its release. */
 struct qvn_urb {
+	/* The transfer the transport runs for the URB. */
 	struct qvn_usb_transfer *transfer;
+	/* The packets of an isochronous submission, as the transport takes them. */
 	struct qvn_usb_iso_packet *packets;
 	/* The packets the URB was made for, which bounds those a submission may name. */
 	int capacity;
@@ -50,12 +52,19 @@ struct qvn_urb {
 
 /* A device made for one transport, with its interfaces, settings and endpoints in one block. */
 struct qvn_usb_node {
+	/* The device as the drivers see it. */
 	struct usb_device device;
+	/* Its only configuration. */
 	struct usb_config config;
+	/* The interfaces, by number. */
 	struct usb_interface interfaces[QVN_USB_MAX_INTERFACES];
+	/* The settings of all interfaces, those of one interface together. */
 	struct usb_host_interface settings[QVN_USB_MAX_ALTERNATES];
+	/* The endpoints of each setting. */
 	struct usb_host_endpoint endpoints[QVN_USB_MAX_ALTERNATES][QVN_USB_MAX_ENDPOINTS];
+	/* The manufacturer string of the device. */
 	char manufacturer[64];
+	/* The product string of the device. */
 	char product[64];
 };
 
@@ -74,6 +83,7 @@ qvn_release_lock(void)
 	return (held);
 }
 
+/* Takes back the levels of the global lock that qvn_release_lock gave up. */
 static void
 qvn_retake_lock(uint32_t held)
 {
@@ -82,12 +92,14 @@ qvn_retake_lock(uint32_t held)
 	atomic_unlock();
 }
 
+/* The transport a device was made for. */
 static struct qvn_usb_transport *
 qvn_transport_of(struct usb_device *dev)
 {
 	return ((struct qvn_usb_transport *)dev->bsd_udev);
 }
 
+/* The speed as the kernel side names it. */
 static uint8_t
 qvn_kernel_speed(enum qvn_usb_speed speed)
 {
@@ -719,11 +731,15 @@ usb_fill_control_urb(struct urb *urb, struct usb_device *dev, unsigned int pipe,
 
 /* What a synchronous bulk transfer waits on. */
 struct qvn_bulk_wait {
+	/* Completed when the transfer ends. */
 	struct completion done;
+	/* How the transfer ended. */
 	enum qvn_usb_status status;
+	/* The bytes transferred. */
 	uint32_t actual;
 };
 
+/* Records how a synchronous bulk transfer ended and wakes its caller. */
 static void
 qvn_bulk_done(void *context, enum qvn_usb_status status, uint32_t actual_length)
 {

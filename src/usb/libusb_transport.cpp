@@ -17,6 +17,7 @@ namespace {
 /// How long the event thread waits for libusb before it looks at the request to stop.
 constexpr std::chrono::milliseconds events_wait{100};
 
+/// @param status How a libusb transfer ended.
 /// @return How a libusb transfer ended, in the terms of the transport.
 qvn_usb_status status_of_transfer(libusb_transfer_status status) noexcept
 {
@@ -33,6 +34,8 @@ qvn_usb_status status_of_transfer(libusb_transfer_status status) noexcept
 }
 
 /// Claims every interface of the active configuration that the system does not keep for itself.
+/// @param log Where the interfaces that stay with the system are told.
+/// @param device The open device.
 /// @return The claimed interfaces, or the failure of the last claim when there is none.
 std::expected<std::vector<int>, int> claim_interfaces(const Log& log, libusb_device_handle* device)
 {
@@ -62,6 +65,7 @@ std::expected<std::vector<int>, int> claim_interfaces(const Log& log, libusb_dev
     return claimed;
 }
 
+/// @param packets The packets of an isochronous request.
 /// @return Whether the isochronous packets lie end to end, as libusb lays them.
 bool contiguous(std::span<const qvn_usb_iso_packet> packets) noexcept
 {
@@ -89,6 +93,7 @@ qvn_usb_speed speed_of(int speed) noexcept
     default: return QVN_USB_SPEED_UNKNOWN;
     }
 }
+
 }  // namespace
 
 std::expected<std::unique_ptr<LibusbTransport>, std::string> LibusbTransport::open(
@@ -266,6 +271,7 @@ qvn_usb_status LibusbTransport::submit(Transfer& transfer, std::unique_ptr<Pendi
     _pending.emplace(&transfer, std::move(pending));
     return QVN_USB_OK;
 }
+
 void LibusbTransport::abort(Transfer& transfer)
 {
     const std::lock_guard lock(_pending_lock);
@@ -395,6 +401,7 @@ qvn_usb_status LibusbTransport::describe_alternates(qvn_usb_description& descrip
     }
     return QVN_USB_OK;
 }
+
 qvn_usb_status LibusbTransport::select_alternate(std::uint8_t interface_number, std::uint8_t alternate)
 {
     return status_of_error(libusb_set_interface_alt_setting(_device, interface_number, alternate), "libusb_set_interface_alt_setting");

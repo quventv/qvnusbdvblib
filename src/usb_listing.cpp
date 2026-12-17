@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <format>
+#include <iterator>
 #include <utility>
 
 namespace qvn {
@@ -13,6 +14,7 @@ namespace {
 
 using Json = nlohmann::json;
 
+/// @param text A text.
 /// @return A number of one to three decimal digits up to 255, or nothing.
 std::optional<std::uint8_t> small_number(std::string_view text) noexcept
 {
@@ -24,6 +26,8 @@ std::optional<std::uint8_t> small_number(std::string_view text) noexcept
     return static_cast<std::uint8_t>(value);
 }
 
+/// @param claimed A claimed device.
+/// @return The device as the lines of `probe` and `watch` hold it.
 Json described(const ClaimedDevice& claimed)
 {
     const UsbDevice& device = claimed.device;
@@ -36,6 +40,7 @@ Json described(const ClaimedDevice& claimed)
                 {"driver", claimed.driver}};
 }
 
+/// @param document A document.
 /// @return The text of a line; a character that is not text is replaced, so that no device can make a line unwritable.
 std::string line_of(const Json& document)
 {

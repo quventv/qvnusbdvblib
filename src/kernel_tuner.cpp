@@ -8,6 +8,7 @@
 namespace qvn {
 namespace {
 
+/// @param delivery A delivery system of the bridge.
 /// @return The delivery system as the C interface of the drivers names it.
 qvn_delivery delivery_of(bridge::Delivery delivery) noexcept
 {
@@ -19,6 +20,7 @@ qvn_delivery delivery_of(bridge::Delivery delivery) noexcept
     std::unreachable();
 }
 
+/// @param result A result of the drivers.
 /// @return The reason the bridge gives for a result of the drivers; an unknown result is a failure.
 bridge::TunerError error_of(qvn_dvb_result result) noexcept
 {
@@ -31,6 +33,7 @@ bridge::TunerError error_of(qvn_dvb_result result) noexcept
     return bridge::TunerError::failed;
 }
 
+/// @param tuner The tuner of the drivers.
 /// @return The systems the frontend of a tuner receives.
 std::vector<bridge::Delivery> received_by(const qvn_tuner* tuner)
 {
@@ -43,6 +46,8 @@ std::vector<bridge::Delivery> received_by(const qvn_tuner* tuner)
     return received;
 }
 
+/// @param lowest The lowest value the frontend gives.
+/// @param highest The highest value the frontend gives.
 /// @return The limits of the frontend, or nothing where it gives no highest value or the ends are out of order.
 std::optional<bridge::Range> range_of(std::uint32_t lowest, std::uint32_t highest) noexcept
 {
@@ -52,6 +57,10 @@ std::optional<bridge::Range> range_of(std::uint32_t lowest, std::uint32_t highes
     return bridge::Range{lowest, highest};
 }
 
+/// @param tuner The tuner of the drivers.
+/// @param device The device the drivers are bound to.
+/// @param description The descriptors of the device.
+/// @param placement Where the device sits on the bus.
 /// @return What the frontend and the device say of themselves.
 bridge::Capabilities capabilities_of(const qvn_tuner* tuner, const qvn_device* device, const qvn_usb_description& description,
                                      const UsbPlacement& placement)

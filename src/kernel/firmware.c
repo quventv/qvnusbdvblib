@@ -46,10 +46,15 @@ constexpr size_t QVN_FIRMWARE_NAME_BYTES = 128;
 
 /* A request answered later, off the caller's stack. */
 struct qvn_firmware_request {
+	/* The work that answers the request. */
 	struct work_struct work;
+	/* The device the firmware is for. */
 	struct device *device;
+	/* Passed to the callback. */
 	void *context;
+	/* The callback that takes the firmware, or NULL for none. */
 	firmware_cb_t *cont;
+	/* The name of the file asked for. */
 	char name[QVN_FIRMWARE_NAME_BYTES];
 };
 

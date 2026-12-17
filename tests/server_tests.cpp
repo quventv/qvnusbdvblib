@@ -2,30 +2,39 @@
 /// @file
 /// The protocol of the local socket bridge against a scripted tuner. One case per argument.
 
+#include "bridge/server.hpp"
 #include "support/bridge_client.hpp"
 #include "support/captured_error.hpp"
 #include "support/check.hpp"
 #include "support/temporary_folder.hpp"
 
-#include "bridge/server.hpp"
-
-#include <algorithm>
-#include <atomic>
-#include <cstring>
 #include <fcntl.h>
-#include <filesystem>
-#include <fstream>
-#include <limits>
-#include <memory>
-#include <mutex>
-#include <string>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <expected>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
-#include <unistd.h>
+#include <utility>
+#include <vector>
 
 using namespace std::chrono_literals;
 using nlohmann::json;
@@ -40,29 +49,41 @@ using qvn::testing::eventually;
 
 namespace {
 
+/// Writes nothing below an error.
 const qvn::Log quiet(qvn::LogLevel::error);
 
 /// A tuner that does what the case tells it, delivering a counter as its stream.
 class ScriptedTuner final : public qvn::bridge::Tuner {
 public:
+    /// What the demodulator receives.
     std::atomic<Signal> reception = Signal::locked;
     /// Whether the driver states a strength and a noise ratio.
     std::atomic<bool> measuring = false;
+    /// The error the status answers, or -1 for none.
     std::atomic<int> signal_error = -1;
+    /// The error a tune answers, or -1 for none.
     std::atomic<int> tune_error = -1;
+    /// The error a read answers, or -1 for none.
     std::atomic<int> read_error = -1;
+    /// Whether a read says the driver dropped data.
     std::atomic<bool> overflowing = false;
     /// How many times the status has been asked.
     std::atomic<int> samples = 0;
+    /// How many bytes a read gives at most.
     std::atomic<std::size_t> chunk = 188 * 10;
+    /// Whether the tuner is tuned and passes the stream.
     std::atomic<bool> streaming = false;
+    /// The frequency of the last tune.
     std::atomic<std::uint32_t> tuned_hz = 0;
     /// The pipe of the last tune, or -1 when it named none.
     std::atomic<int> tuned_plp = -1;
+    /// How many times the tuner was stopped.
     std::atomic<int> stops = 0;
+    /// How many bytes the reads have given.
     std::atomic<std::uint64_t> read_bytes = 0;
     /// Whether the tuner receives DVB-T2 beside DVB-T.
     std::atomic<bool> second_generation = true;
+    /// Whether the device is still there.
     std::atomic<bool> attached = true;
     /// Whether the tuner receives DVB-C beside the terrestrial systems.
     std::atomic<bool> cable = false;
@@ -71,8 +92,10 @@ public:
     /// The symbol rate of the last tune.
     std::atomic<std::uint32_t> tuned_symbol_rate = 0;
 
+    /// @inheritdoc
     std::string name() const override { return "Scripted tuner"; }
 
+    /// @inheritdoc
     std::vector<qvn::bridge::Delivery> deliveries() const override
     {
         using qvn::bridge::Delivery;
@@ -87,20 +110,24 @@ public:
     }
 
     /// Sets what the tuner says of itself.
+    /// @param capabilities What it says.
     void describe(qvn::bridge::Capabilities capabilities)
     {
         const std::scoped_lock lock(_mutex);
         _capabilities = std::move(capabilities);
     }
 
+    /// @inheritdoc
     qvn::bridge::Capabilities capabilities() const override
     {
         const std::scoped_lock lock(_mutex);
         return _capabilities;
     }
 
+    /// @inheritdoc
     bool present() override { return attached; }
 
+    /// @inheritdoc
     std::expected<void, TunerError> tune(const qvn::bridge::TuneRequest& request) override
     {
         if (tune_error >= 0) {
@@ -113,6 +140,7 @@ public:
         return {};
     }
 
+    /// @inheritdoc
     std::expected<Signal, TunerError> signal() override
     {
         ++samples;
@@ -122,6 +150,7 @@ public:
         return reception.load();
     }
 
+    /// @inheritdoc
     qvn::bridge::Measures measures() override
     {
         qvn::bridge::Measures measures = measuring ? qvn::bridge::Measures{-42'000, 25'500} : qvn::bridge::Measures{};
@@ -131,6 +160,7 @@ public:
         return measures;
     }
 
+    /// @inheritdoc
     std::expected<qvn::bridge::TunerData, TunerError> read(std::span<std::uint8_t> buffer) override
     {
         if (read_error >= 0) {
@@ -149,6 +179,7 @@ public:
         return qvn::bridge::TunerData{length, overflowing.load()};
     }
 
+    /// @inheritdoc
     void stop() override
     {
         streaming = false;
@@ -156,43 +187,63 @@ public:
     }
 
 private:
+    /// When the next read may give bytes.
     std::chrono::steady_clock::time_point _next{};
+    /// The number of the next byte of the stream.
     std::uint64_t _counter = 0;
+    /// Guards the capabilities.
     mutable std::mutex _mutex;
+    /// What the tuner says of itself.
     qvn::bridge::Capabilities _capabilities;
 };
 
 /// A folder for the socket, removed with the case. Short, because socket paths are.
 class Folder final {
 public:
+    /// @return The path of the socket.
     [[nodiscard]] std::filesystem::path socket() const { return _folder.path() / "bridge.sock"; }
 
 private:
+    /// The folder, removed with the object.
     qvn::testing::TemporaryFolder _folder{"/tmp/qvnb"};
 };
 
 /// The steady clock with the jumps a case makes, so that no limit is waited out.
 class JumpingClock final {
 public:
+    /// @return The time of the steady clock and the jumps made.
     [[nodiscard]] std::chrono::steady_clock::time_point now() const
     {
         return std::chrono::steady_clock::now() + std::chrono::milliseconds(_jumped.load());
     }
 
+    /// Moves the clock forward.
+    /// @param by How far.
     void jump(std::chrono::milliseconds by) { _jumped += by.count(); }
 
 private:
+    /// The jumps made, in milliseconds.
     std::atomic<std::chrono::milliseconds::rep> _jumped = 0;
 };
 
 /// A server running on its own thread over a scripted tuner.
 struct Running {
+    /// Holds the socket.
     Folder folder;
+    /// The tuner the server serves.
     ScriptedTuner tuner;
+    /// The clock of the server.
     JumpingClock clock;
+    /// The server.
     std::unique_ptr<Server> server;
+    /// Runs the server.
     std::jthread thread;
 
+    /// @param lock_timeout How long after a tune the server waits for a lock.
+    /// @param backlog The stream bytes kept for a client that reads late.
+    /// @param fault_grace How long the status of a tuned tuner must keep failing.
+    /// @param log Where the server writes.
+    /// @param opening_limit How long a connection may stay silent before it loses its place.
     explicit Running(std::chrono::milliseconds lock_timeout = 5s, std::size_t backlog = 4U * 1024U * 1024U,
                      std::chrono::milliseconds fault_grace = 2s, const qvn::Log& log = quiet, std::chrono::milliseconds opening_limit = 5s)
     {
@@ -212,6 +263,11 @@ struct Running {
         return eventually([&] { return tuner.samples > before + 1; });
     }
 
+    /// Opens a connection and checks the answer to its opening.
+    /// @param role `control` or `stream`.
+    /// @param expected_error The refusal expected, or empty for an accepted opening.
+    /// @param protocol The version offered.
+    /// @return The connection.
     [[nodiscard]] std::unique_ptr<BridgeClient> open(std::string_view role, std::string_view expected_error = {}, int protocol = 3) const
     {
         auto client = std::make_unique<BridgeClient>(folder.socket());
@@ -231,6 +287,10 @@ struct Running {
     }
 };
 
+/// Sends a request and waits for its answer, setting events aside.
+/// @param control The control connection.
+/// @param request The request.
+/// @return The answer, or an empty object when none came.
 json ask(BridgeClient& control, const json& request)
 {
     control.send(request);
@@ -242,9 +302,19 @@ json ask(BridgeClient& control, const json& request)
     return json::object();
 }
 
+/// @param frequency The frequency to tune.
+/// @return A request to tune a DVB-T carrier.
 json tune_message(std::uint32_t frequency = 498'000'000)
 {
     return {{"id", 7}, {"command", "tune"}, {"delivery_system", "DVBT"}, {"frequency_hz", frequency}, {"bandwidth_hz", 8'000'000}};
+}
+
+/// Tunes a carrier and waits until the tuner has locked.
+/// @param control The control connection.
+void tune_and_lock(BridgeClient& control)
+{
+    check(ask(control, tune_message()).value("ok", false), "the tune");
+    check(control.receive_until("state", "locked").has_value(), "the lock");
 }
 
 void openings()
@@ -436,8 +506,7 @@ void removal()
 {
     Running running;
     const auto control = running.open("control");
-    check(ask(*control, tune_message()).value("ok", false), "the tune");
-    check(control->receive_until("state", "locked").has_value(), "the lock");
+    tune_and_lock(*control);
     running.tuner.signal_error = static_cast<int>(TunerError::removed);
     check(control->receive_until("state", "removed").has_value(), "the removal to be reported");
     check(ask(*control, tune_message()).value("error", std::string()) == "device.removed", "no tune on a removed device");
@@ -535,8 +604,7 @@ void passing_and_lasting_status_faults()
     Running running(5s, 4U * 1024U * 1024U, 1h, warnings);
     const auto control = running.open("control");
     const auto state = [&] { return ask(*control, {{"command", "status"}}).value("state", std::string()); };
-    check(ask(*control, tune_message()).value("ok", false), "the tune");
-    check(control->receive_until("state", "locked").has_value(), "the lock");
+    tune_and_lock(*control);
     const std::string passing = qvn::testing::captured_error([&] {
         running.tuner.signal_error = static_cast<int>(TunerError::failed);
         check(running.sampled_again(), "a status that fails");
@@ -564,8 +632,7 @@ void reading_that_fails()
 {
     Running running;
     const auto control = running.open("control");
-    check(ask(*control, tune_message()).value("ok", false), "the tune");
-    check(control->receive_until("state", "locked").has_value(), "the lock");
+    tune_and_lock(*control);
     running.tuner.read_error = static_cast<int>(TunerError::failed);
     check(control->receive_until("state", "failed").has_value(), "a read that fails to be told to the client");
     check(eventually([&] { return running.tuner.stops >= 1; }), "and the tuner to be stopped");
@@ -573,9 +640,12 @@ void reading_that_fails()
     check(ask(*control, tune_message()).value("ok", false), "a new tune to be accepted");
 }
 
+/// Writes from the information level up.
 const qvn::Log informative(qvn::LogLevel::info);
 
-/// Whether a text holds a line.
+/// @param written A text.
+/// @param line A line.
+/// @return Whether a text holds a line.
 bool wrote(const std::string& written, std::string_view line)
 {
     return written.find(line) != std::string::npos;
@@ -626,8 +696,7 @@ void a_read_that_fails_is_an_error()
 {
     Running running(5s, 4U * 1024U * 1024U, 2s, informative);
     const auto control = running.open("control");
-    check(ask(*control, tune_message()).value("ok", false), "the tune");
-    check(control->receive_until("state", "locked").has_value(), "the lock");
+    tune_and_lock(*control);
     const std::string written = qvn::testing::captured_error([&] {
         running.tuner.read_error = static_cast<int>(TunerError::failed);
         check(control->receive_until("state", "failed").has_value(), "the failure to reach the client");
@@ -640,8 +709,7 @@ void a_read_that_finds_the_tuner_gone_is_a_warning_alone()
 {
     Running running(5s, 4U * 1024U * 1024U, 2s, informative);
     const auto control = running.open("control");
-    check(ask(*control, tune_message()).value("ok", false), "the tune");
-    check(control->receive_until("state", "locked").has_value(), "the lock");
+    tune_and_lock(*control);
     const std::string written = qvn::testing::captured_error([&] {
         running.tuner.read_error = static_cast<int>(TunerError::removed);
         check(control->receive_until("state", "removed").has_value(), "the removal to reach the client");
@@ -667,8 +735,7 @@ void a_stop_tells_what_the_session_carried()
 {
     Running running(5s, 4U * 1024U * 1024U, 2s, informative);
     const auto control = running.open("control");
-    check(ask(*control, tune_message()).value("ok", false), "the tune");
-    check(control->receive_until("state", "locked").has_value(), "the lock");
+    tune_and_lock(*control);
     const std::string written = qvn::testing::captured_error([&] {
         check(ask(*control, {{"command", "stop"}}).value("ok", false), "the stop");
     });
@@ -683,8 +750,7 @@ void a_client_that_leaves_while_tuned_is_told_with_what_it_carried()
 {
     Running running(5s, 4U * 1024U * 1024U, 2s, informative);
     const auto control = running.open("control");
-    check(ask(*control, tune_message()).value("ok", false), "the tune");
-    check(control->receive_until("state", "locked").has_value(), "the lock");
+    tune_and_lock(*control);
     const std::string written = qvn::testing::captured_error([&] {
         control->close();
         check(eventually([&] { return running.tuner.stops >= 1; }), "the tuner to be stopped");
@@ -697,8 +763,7 @@ void overflows_of_the_driver_are_counted()
     Running running;
     const auto control = running.open("control");
     const auto status = [&] { return ask(*control, {{"command", "status"}}); };
-    check(ask(*control, tune_message()).value("ok", false), "the tune");
-    check(control->receive_until("state", "locked").has_value(), "the lock");
+    tune_and_lock(*control);
     check(status().value("overflows", -1) == 0, "no overflow while the driver keeps up");
     running.tuner.overflowing = true;
     check(eventually([&] { return status().value("overflows", 0) > 0; }), "the overflows of the driver to be counted");
@@ -740,8 +805,7 @@ void a_refused_retune_stops_the_tuner()
 {
     Running running;
     const auto control = running.open("control");
-    check(ask(*control, tune_message()).value("ok", false), "the tune");
-    check(control->receive_until("state", "locked").has_value(), "the lock");
+    tune_and_lock(*control);
     running.tuner.tune_error = static_cast<int>(TunerError::failed);
     check(ask(*control, tune_message(522'000'000)).value("error", std::string()) == "tune.failed", "the refusal");
     check(running.tuner.stops == 1 && !running.tuner.streaming, "the carrier of before not to be left running");
@@ -948,8 +1012,6 @@ void a_run_that_cannot_wait()
     check(!ended_on_request, "a run that cannot go on to say so instead of returning as asked");
 }
 
-}  // namespace
-
 void versions_of_the_protocol()
 {
     Running running;
@@ -1061,6 +1123,7 @@ void capabilities_a_driver_does_not_give()
     check(limits.value("frequency_hz", json()) == json({{"min", 1}, {"max", 1}}) && limits.value("multiple_plp", json(1)) == json(false),
           "a range of one value and a false flag to be told as they are, got " + limits.dump());
 }
+
 void cable_carriers()
 {
     Running running;
@@ -1162,6 +1225,7 @@ void quality_is_not_told_to_version_two()
     const json status = ask(*control, {{"command", "status"}});
     check(!status.contains("quality_percent") && status.value("strength_mdbm", 0) == -42'000, "a version 2 client to read its fields alone, got " + status.dump());
 }
+
 void carrier_of_the_demodulator()
 {
     Running running;
@@ -1222,6 +1286,9 @@ void delivery_table_and_peer_protocol()
         check(!PeerProtocol::speaks(refused), "version " + std::to_string(refused) + " not to be spoken");
     }
 }
+
+}  // namespace
+
 int main(int argc, char* argv[])
 {
     return qvn::testing::run_case(argc, argv, {

@@ -24,6 +24,7 @@ public:
     }
 
 private:
+    /// The longest wait.
     std::chrono::microseconds _wait;
 };
 

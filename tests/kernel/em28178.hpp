@@ -4,36 +4,51 @@
 
 #pragma once
 
-#include "support/temporary_folder.hpp"
 #include "support/chips.hpp"
 #include "support/simulated_transport.hpp"
+#include "support/temporary_folder.hpp"
+
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <unistd.h>
 #include <utility>
 
 namespace qvn::testing {
 
+/// The endpoint the stream arrives on.
 inline constexpr std::uint8_t stream_endpoint = 0x84;
+/// The packet identifier of the stream.
 inline constexpr std::uint16_t stream_pid = 0x0100;
+/// The name of the firmware file of the demodulator.
 inline constexpr std::string_view demodulator_firmware = "dvb-demod-si2168-b40-01.fw";
 
 /// How the device streams.
-enum class Streaming { bulk, isochronous };
+enum class Streaming {
+    /// The stream arrives on a bulk endpoint.
+    bulk,
+    /// The stream arrives on an isochronous endpoint of the second setting.
+    isochronous,
+};
+
 
 /// The descriptors of a 2040:8268. The identifiers, the speed, the single interface and the bulk endpoint
 /// 0x84 are those a public Linux log of the device reports and em28xx reads; the rest is filled in, and no
 /// dump of a real device stands behind it. The isochronous shape belongs to other boards.
+/// @param streaming How the device streams.
+/// @return The descriptors.
 inline qvn_usb_description solohd_description(Streaming streaming = Streaming::bulk)
 {
     qvn_usb_description description{};
@@ -63,12 +78,16 @@ inline qvn_usb_description solohd_description(Streaming streaming = Streaming::b
 /// a running number.
 class Em28178 final : public Peripheral {
 public:
+    /// Whether the bridge answers nothing to a control request.
     std::atomic<bool> silent = false;
+    /// How many bytes short a control read answers.
     std::atomic<std::uint32_t> shortfall = 0;
+    /// Whether the stream is silent.
     std::atomic<bool> no_signal = false;
     /// The time between two buffers of stream, about 4 MB/s for the buffers em28xx asks for.
     std::chrono::microseconds pace{12'000};
 
+    /// Makes a bridge whose registers hold the identity of the chip.
     Em28178()
     {
         // Register 0x0A identifies the chip.
@@ -79,6 +98,7 @@ public:
     /// @param chip The chip there, which must outlive the bridge.
     void place(std::uint16_t address, Chip& chip) { _chips.emplace(address, &chip); }
 
+    /// @inheritdoc
     std::optional<Answer> answer(const qvn_usb_request& request) override
     {
         if (request.type == QVN_USB_CONTROL) {
@@ -106,6 +126,9 @@ public:
     }
 
 private:
+    /// Answers a control request of the vendor protocol.
+    /// @param request The request.
+    /// @return The answer, or nothing while the bridge is silent.
     std::optional<Answer> control(const qvn_usb_request& request)
     {
         if (silent) {
@@ -135,6 +158,10 @@ private:
         return Answer{QVN_USB_OK, request.length - std::min(request.length, shortfall.load())};
     }
 
+    /// Carries an I2C message to the chip at an address.
+    /// @param address The 7-bit address.
+    /// @param to_host Whether the message reads.
+    /// @param data The bytes of the message.
     void i2c(std::uint16_t address, bool to_host, std::span<std::uint8_t> data)
     {
         // Bit 2 of register 6 selects the second bus.
@@ -156,6 +183,8 @@ private:
         }
     }
 
+    /// Fills a buffer with numbered transport packets.
+    /// @param buffer The buffer.
     void fill(std::span<std::uint8_t> buffer)
     {
         for (std::size_t offset = 0; offset + 188 <= buffer.size(); offset += 188, ++_packet) {
@@ -171,17 +200,24 @@ private:
         }
     }
 
+    /// The registers of the bridge.
     std::array<std::uint8_t, 256> _registers{};
+    /// The chips on the second bus, by address.
     std::map<std::uint16_t, Chip*> _chips;
+    /// When the next buffer of stream is due.
     std::chrono::steady_clock::time_point _next_data{};
+    /// The number of the next packet.
     std::uint32_t _packet = 0;
 };
 
 /// A folder of firmware, removed with the case.
 class FirmwareFolder final {
 public:
+    /// @return The folder.
     [[nodiscard]] const std::filesystem::path& path() const { return _folder.path(); }
 
+    /// Writes the firmware file of the demodulator.
+    /// @param content The image.
     void write(std::span<const std::uint8_t> content) const
     {
         std::ofstream(path() / demodulator_firmware, std::ios::binary)
@@ -189,6 +225,7 @@ public:
     }
 
 private:
+    /// The folder, removed with the object.
     TemporaryFolder _folder{std::filesystem::temp_directory_path() / "qvnusbdvb-firmware"};
 };
 

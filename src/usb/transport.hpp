@@ -41,12 +41,27 @@ public:
 private:
     friend class UsbTransport;
 
-    enum class State { idle, in_flight, queued, completing };
+    /// Where a transfer is between its submission and its completion.
+    enum class State {
+        /// Not submitted, or its completion has returned.
+        idle,
+        /// Accepted by the transport and not yet ended.
+        in_flight,
+        /// Ended, and waiting for its completion to run.
+        queued,
+        /// Its completion is running.
+        completing,
+    };
 
+    /// What the current submission asks for.
     qvn_usb_request _request{};
+    /// The time the device has, zero for no limit.
     std::chrono::milliseconds _timeout{0};
+    /// Called when the transfer ends.
     Completion _completion;
+    /// Where the transfer is.
     State _state = State::idle;
+    /// How many calls wait for the transfer to end by killing it.
     int _killers = 0;
 };
 
@@ -69,6 +84,7 @@ class UsbTransport {
 public:
     UsbTransport(const UsbTransport&) = delete;
     UsbTransport& operator=(const UsbTransport&) = delete;
+    /// Reports an error when a leaf was destroyed without shutting the transport down.
     virtual ~UsbTransport();
 
     /// Starts a transfer.
@@ -160,25 +176,45 @@ protected:
 private:
     /// A finished transfer waiting for its completion to run.
     struct Finished {
+        /// The transfer that ended.
         std::shared_ptr<Transfer> transfer;
+        /// How it ended.
         qvn_usb_status status;
+        /// The bytes transferred.
         std::uint32_t actual_length;
     };
 
+    /// Runs the completions, one at a time, until asked to stop.
+    /// @param stop The request to stop.
     void run_completions(const std::stop_token& stop);
+    /// Tells whether a call that waits may be made here, and writes the refusal where it may not.
+    /// @param call The name of the call.
+    /// @return False on the completion thread.
     [[nodiscard]] bool may_block(const char* call) const;
+    /// Notes the removal of the device when a status says it.
+    /// @param status How a call ended.
+    /// @return The same status.
     [[nodiscard]] qvn_usb_status noted(qvn_usb_status status) noexcept;
 
+    /// Where refusals and anomalies are written.
     const Log& _log;
-    // Serialises start() and abort(): no cancel overtakes its start.
+    /// Serialises start() and abort(): no cancel overtakes its start.
     std::mutex _gate;
+    /// Guards the state of the transfers and the queues.
     mutable std::mutex _lock;
+    /// Signalled when a transfer changes state.
     std::condition_variable_any _changed;
+    /// The transfers accepted and not yet completed.
     std::set<std::shared_ptr<Transfer>> _active;
+    /// The transfers that ended and wait for their completion.
     std::deque<Finished> _finished;
+    /// The transfer whose completion is running.
     const Transfer* _running = nullptr;
+    /// Whether the transport no longer accepts transfers.
     bool _closed = false;
+    /// Whether the device is gone.
     std::atomic<bool> _removed = false;
+    /// Runs the completions.
     std::jthread _completions;
 };
 

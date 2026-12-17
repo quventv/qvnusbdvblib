@@ -12,12 +12,14 @@
 
 namespace {
 
+/// @param part A name.
 /// @return Whether a name is one folder entry: not empty, not a dot entry, and no separator.
 bool plain(std::string_view part)
 {
     return !part.empty() && part != "." && part != ".." && part.find('/') == std::string_view::npos;
 }
 
+/// @param name A name a driver asks for.
 /// @return Whether a name stays inside the firmware folder: a file there, or a file of one folder in it.
 bool names_a_file_inside(std::string_view name)
 {
@@ -76,10 +78,11 @@ std::expected<std::vector<std::uint8_t>, FirmwareError> FirmwareDirectory::read(
 
 namespace {
 
-// Never destroyed: driver threads may read firmware during exit.
+/// Where the loader the drivers call writes; never destroyed, as driver threads may read firmware during exit.
 qvn::Log& firmware_log = *new qvn::Log(qvn::LogLevel::warn);
+/// Guards the log and the folder.
 std::mutex& firmware_lock = *new std::mutex;
-// The kernel interface has no context: one folder per process.
+/// The folder of the process; the kernel interface has no context, so there is one.
 qvn::FirmwareDirectory& firmware_directory = *new qvn::FirmwareDirectory(firmware_log, std::nullopt);
 
 }  // namespace

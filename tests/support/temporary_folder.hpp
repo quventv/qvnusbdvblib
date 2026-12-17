@@ -4,10 +4,11 @@
 
 #pragma once
 
+#include <unistd.h>
+
 #include <atomic>
 #include <filesystem>
 #include <string>
-#include <unistd.h>
 
 namespace qvn::testing {
 
@@ -29,7 +30,9 @@ public:
     [[nodiscard]] const std::filesystem::path& path() const noexcept { return _path; }
 
 private:
+    /// How many folders this process has made.
     inline static std::atomic<unsigned> _made{0};
+    /// The folder.
     std::filesystem::path _path;
 };
 

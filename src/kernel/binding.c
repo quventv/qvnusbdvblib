@@ -6,10 +6,13 @@
 #include "usb_core.h"
 
 struct qvn_device {
+	/* The device as the USB core of the kernel side holds it. */
 	struct qvn_usb_node *node;
+	/* The hosted driver that claimed it. */
 	const struct usb_driver *driver;
 	/* The interfaces whose probe accepted the device. */
 	struct usb_interface *bound[QVN_USB_MAX_INTERFACES];
+	/* How many interfaces are bound. */
 	int bound_count;
 };
 

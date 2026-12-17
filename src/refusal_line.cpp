@@ -13,7 +13,7 @@ std::string RefusalLine::text(const CommandLineRefusal& refusal) const
         line += " ";
         line += refusal.option;
     }
-    // A path names its owner, so it is never quoted.
+    // A path names its owner, so it is never written.
     const bool quoted = refusal.kind == RefusalKind::unknown_command || (refusal.kind == RefusalKind::invalid_value && refusal.option != "--firmware" && refusal.option != "--socket");
     if (quoted && !refusal.text.empty()) {
         line += ": ";

@@ -2,20 +2,21 @@
 /// @file
 /// Tests of the watch that ends a served process with its supervisor.
 
+#include "parent_watch.hpp"
 #include "support/captured_error.hpp"
 #include "support/check.hpp"
 
-#include "parent_watch.hpp"
+#include <sys/resource.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <semaphore>
 #include <string>
-
-#include <sys/resource.h>
-#include <sys/wait.h>
-#include <unistd.h>
+#include <thread>
 
 using namespace std::chrono_literals;
 using qvn::testing::captured_error;
@@ -23,11 +24,13 @@ using qvn::testing::check;
 
 namespace {
 
+/// Writes from the information level up.
 const qvn::Log log_of_info(qvn::LogLevel::info);
 
 /// A child process that lives until it is let go.
 class Supervisor final {
 public:
+    /// Starts the child.
     Supervisor()
     {
         int ends[2] = {-1, -1};
@@ -47,6 +50,7 @@ public:
     }
     Supervisor(const Supervisor&) = delete;
     Supervisor& operator=(const Supervisor&) = delete;
+    /// Lets the child end.
     ~Supervisor() { end(); }
 
     /// @return The process identifier, or a value below one when the child could not be made.
@@ -67,7 +71,9 @@ public:
     }
 
 private:
+    /// The process identifier of the child.
     pid_t _pid = -1;
+    /// The end of the pipe whose closing lets the child end.
     int _release = -1;
 };
 
@@ -117,9 +123,11 @@ void a_watch_that_cannot_be_set_is_an_error()
         "the watch that cannot be set to be written as an error with its cause, got " + written);
 }
 
+/// How many times the broken wait was called.
 std::atomic<int> broken_waits = 0;
 
-// Interrupted once, then broken, as a failing kernel call.
+/// A wait that is interrupted once, then broken, as a failing kernel call.
+/// @return Minus one, with the error set.
 int interrupted_then_broken(int, const struct kevent*, int, struct kevent*, int, const struct timespec*)
 {
     errno = broken_waits++ == 0 ? EINTR : EBADF;

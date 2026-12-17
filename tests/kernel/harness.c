@@ -8,14 +8,21 @@
 #include "solohd_chips.h"
 #include "usb_core.h"
 
+/* The endpoint the stream arrives on. */
 #define QVN_STREAM_ENDPOINT 0x84
+/* The size of one isochronous packet. */
 #define QVN_ISOC_PACKET_SIZE 940
 
 struct qvn_harness {
+	/* The em28xx device whose functions the harness runs. */
 	struct em28xx dev;
+	/* The device the drivers see. */
 	struct qvn_usb_node *node;
+	/* What the stream has delivered. */
 	struct qvn_stream_counts counts;
+	/* The number the next packet must carry. */
 	uint32_t next_number;
+	/* Whether a packet has been numbered yet. */
 	int numbered;
 };
 
@@ -126,6 +133,17 @@ static void
 qvn_harness_control_done(struct urb *urb)
 {
 	complete(urb->context);
+}
+
+/* Submits an URB the case expects to be refused; one that is accepted is cancelled. */
+static int
+qvn_harness_submit_refused(struct urb *urb)
+{
+	int status = usb_submit_urb(urb, GFP_KERNEL);
+
+	if (status == 0)
+		usb_kill_urb(urb);
+	return (status);
 }
 
 int
@@ -336,9 +354,7 @@ qvn_harness_negative_packets(struct qvn_harness *harness)
 	init_completion(&done);
 	usb_fill_control_urb(urb, udev, usb_rcvctrlpipe(udev, 0), setup, data, sizeof(data), qvn_harness_control_done, &done);
 	urb->number_of_packets = -1;
-	status = usb_submit_urb(urb, GFP_KERNEL);
-	if (status == 0)
-		usb_kill_urb(urb);
+	status = qvn_harness_submit_refused(urb);
 	usb_free_urb(urb);
 	return (status);
 }
@@ -365,9 +381,7 @@ qvn_harness_packets_past_buffer(struct qvn_harness *harness)
 			urb->iso_frame_desc[i].offset = i * QVN_ISOC_PACKET_SIZE;
 			urb->iso_frame_desc[i].length = QVN_ISOC_PACKET_SIZE;
 		}
-		status = usb_submit_urb(urb, GFP_KERNEL);
-		if (status == 0)
-			usb_kill_urb(urb);
+		status = qvn_harness_submit_refused(urb);
 	}
 	usb_free_urb(urb);
 	kfree(data);
@@ -387,9 +401,7 @@ qvn_harness_negative_length(struct qvn_harness *harness)
 		return (-ENOMEM);
 	init_completion(&done);
 	usb_fill_bulk_urb(urb, udev, usb_rcvbulkpipe(udev, QVN_STREAM_ENDPOINT), data, -1, qvn_harness_control_done, &done);
-	status = usb_submit_urb(urb, GFP_KERNEL);
-	if (status == 0)
-		usb_kill_urb(urb);
+	status = qvn_harness_submit_refused(urb);
 	usb_free_urb(urb);
 	return (status);
 }

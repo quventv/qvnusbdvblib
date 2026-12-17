@@ -2,6 +2,7 @@
 # Arguments: CENSUS_RULE, PROJECT_ROOT, KNOWN (rows), CENSUS_UPDATE to print rows.
 # CENSUS_RULE is one of the rules in this folder's CMakeLists.txt.
 cmake_minimum_required(VERSION 3.31)
+include("${CMAKE_CURRENT_LIST_DIR}/ListSafe.cmake")
 
 set(longest_function 45)
 set(most_words 10)
@@ -10,10 +11,7 @@ string(REPEAT "[ \t]+[^ \t]+" ${most_words} more_words)
 # Reads a file as list-safe lines.
 function(read_lines file out)
     file(READ "${PROJECT_ROOT}/${file}" content)
-    string(REPLACE "\r" "" content "${content}")
-    string(REPLACE ";" "<semi>" content "${content}")
-    string(REPLACE "[" "<lb>" content "${content}")
-    string(REPLACE "]" "<rb>" content "${content}")
+    list_safe_text("${content}" content)
     string(REPLACE "\n" "\n." content "${content}")
     string(REPLACE "\n" ";" content ".${content}")
     set(${out} "${content}" PARENT_SCOPE)

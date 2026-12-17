@@ -2,6 +2,9 @@
 #include "simulated_transport.hpp"
 
 #include <algorithm>
+#include <optional>
+#include <set>
+#include <utility>
 #include <vector>
 
 namespace qvn::testing {

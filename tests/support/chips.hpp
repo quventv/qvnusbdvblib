@@ -38,32 +38,43 @@ public:
 /// Acknowledges everything and never says it is clear to send.
 class SilentChip final : public Chip {
 public:
+    /// @inheritdoc
     void receive(std::span<const std::uint8_t>) override {}
+    /// @inheritdoc
     void answer(std::span<std::uint8_t>) override {}
 };
 
 /// Reports the error bit of the Silicon Labs command protocol.
 class FailingChip final : public Chip {
 public:
+    /// @inheritdoc
     void receive(std::span<const std::uint8_t>) override {}
+    /// @inheritdoc
     void answer(std::span<std::uint8_t> data) override { data[0] = 0xC0; }
 };
 
 /// A part revision as the revision query returns it.
 using Revision = std::array<std::uint8_t, 4>;
 
+/// The revision of the demodulator the drivers know.
 inline constexpr Revision si2168_b40{'B', 68, '4', '0'};
+/// A revision no driver knows.
 inline constexpr Revision no_such_part{'Z', 99, '9', '9'};
+/// The I2C address of the demodulator.
 inline constexpr std::uint16_t demodulator_address = 0x64;
+/// The I2C address of the tuner.
 inline constexpr std::uint16_t tuner_address = 0x60;
 
 /// Is clear to send and reports a part revision to a long enough read.
 class ReadyChip final : public Chip {
 public:
+    /// @param revision The revision it reports.
     explicit ReadyChip(Revision revision) : _revision(revision) {}
 
+    /// @inheritdoc
     void receive(std::span<const std::uint8_t>) override {}
 
+    /// @inheritdoc
     void answer(std::span<std::uint8_t> data) override
     {
         data[0] = 0x80;
@@ -73,9 +84,12 @@ public:
     }
 
 private:
+    /// The revision it reports.
     Revision _revision;
 };
 
+/// @param data The bytes.
+/// @param crc The result of the bytes before, or zero.
 /// @return The CRC-32 of the bytes, continuing from an earlier result.
 inline std::uint32_t crc32(std::span<const std::uint8_t> data, std::uint32_t crc = 0)
 {
@@ -97,6 +111,7 @@ public:
     /// @param expected_crc The CRC of the command bytes of a sound image.
     explicit SimulatedDemodulator(std::uint32_t expected_crc) : _expected(expected_crc) {}
 
+    /// @inheritdoc
     void receive(std::span<const std::uint8_t> data) override
     {
         constexpr std::array<std::uint8_t, 3> power_up{0xC0, 0x06, 0x01};
@@ -121,6 +136,7 @@ public:
         }
     }
 
+    /// @inheritdoc
     void answer(std::span<std::uint8_t> data) override
     {
         data[0] = _refused ? 0xC0 : 0x80;
@@ -142,8 +158,9 @@ public:
         }
     }
 
-    /// The value of pipe before any selection, and the one for a selection left to the chip.
+    /// The value of pipe before any selection.
     static constexpr int no_selection = -2;
+    /// The value of pipe for a selection left to the chip.
     static constexpr int automatic_pipe = -1;
 
     /// The ratio answered while locked, 25 dB.
@@ -157,18 +174,25 @@ public:
     std::atomic<bool> locked = true;
 
 private:
+    /// The CRC of a sound image.
     std::uint32_t _expected;
+    /// The CRC of the command bytes received so far.
     std::uint32_t _crc = 0;
+    /// The command the next read answers.
     std::uint8_t _command = 0;
+    /// Whether a firmware download is under way.
     bool _downloading = false;
+    /// Whether the last image was refused.
     bool _refused = false;
 };
 
 /// A Si2157 A30 that runs from its ROM and has finished whatever it is asked.
 class SimulatedTuner final : public Chip {
 public:
+    /// @inheritdoc
     void receive(std::span<const std::uint8_t> data) override { _command = data.empty() ? 0 : data.front(); }
 
+    /// @inheritdoc
     void answer(std::span<std::uint8_t> data) override
     {
         // Clear to send, and the tune complete bit.
@@ -195,6 +219,7 @@ public:
     static constexpr std::int8_t strength = -42;
 
 private:
+    /// The command the next read answers.
     std::uint8_t _command = 0;
 };
 
@@ -205,8 +230,10 @@ public:
     /// @param seed Chooses which answers are damaged and how.
     CorruptingChip(Chip& sound, std::uint32_t seed) : _sound(sound), _random(seed) {}
 
+    /// @inheritdoc
     void receive(std::span<const std::uint8_t> data) override { _sound.receive(data); }
 
+    /// @inheritdoc
     void answer(std::span<std::uint8_t> data) override
     {
         _sound.answer(data);
@@ -225,11 +252,14 @@ public:
     int damaged = 0;
 
 private:
+    /// The chip behind.
     Chip& _sound;
+    /// Chooses which answers are damaged.
     std::minstd_rand _random;
 };
 
 /// A firmware image in the 17 byte format si2168 recognises: a length, then that many command bytes.
+/// @return The image.
 inline std::vector<std::uint8_t> sound_image()
 {
     std::vector<std::uint8_t> image;
@@ -242,6 +272,7 @@ inline std::vector<std::uint8_t> sound_image()
     return image;
 }
 
+/// @param image An image in that format.
 /// @return The CRC a demodulator computes over the command bytes of such an image.
 inline std::uint32_t command_crc(std::span<const std::uint8_t> image)
 {

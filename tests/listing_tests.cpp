@@ -2,15 +2,17 @@
 /// @file
 /// Naming a device and writing it for a program. One case per argument.
 
-#include "support/check.hpp"
-
 #include "change_watch.hpp"
+#include "support/check.hpp"
 #include "usb_listing.hpp"
 #include "wait_limit.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <sys/time.h>
+
 #include <chrono>
+#include <cstddef>
 #include <expected>
 #include <functional>
 #include <initializer_list>
@@ -29,11 +31,17 @@ using qvn::testing::check;
 
 namespace {
 
+/// The stick the cases start from.
 constexpr UsbDevice solo{.vendor = 0x2040, .product = 0x8268, .bus = 2, .address = 5, .ports = {1, 3}, .depth = 2};
+/// The same stick behind the same ports, under another address.
 constexpr UsbDevice solo_again{.vendor = 0x2040, .product = 0x8268, .bus = 2, .address = 9, .ports = {1, 3}, .depth = 2};
+/// A stick behind other ports of the same bus.
 constexpr UsbDevice other_port{.vendor = 0x2040, .product = 0x8268, .bus = 2, .address = 6, .ports = {1, 4}, .depth = 2};
+/// A stick behind the same ports of another bus.
 constexpr UsbDevice other_bus{.vendor = 0x2040, .product = 0x8268, .bus = 3, .address = 5, .ports = {1, 3}, .depth = 2};
+/// A stick one port deeper.
 constexpr UsbDevice deeper{.vendor = 0x2040, .product = 0x8268, .bus = 2, .address = 7, .ports = {1, 3, 2}, .depth = 3};
+/// A stick of a system that names no ports.
 constexpr UsbDevice without_ports{.vendor = 0x2040, .product = 0x8268, .bus = 2, .address = 5};
 
 void a_selector_names_a_bus_and_an_address()
@@ -119,10 +127,16 @@ void a_device_that_is_not_attached_has_no_serial()
 /// A source that answers from a script, one answer for each call, and asks for the stop once the script is spent.
 class ScriptedChanges final {
 public:
+    /// What one call answers.
     using Answer = std::expected<std::vector<qvn::UsbEvent>, std::string>;
 
+    /// @param stop The source of the request to stop.
+    /// @param script The answers, one for each call.
     ScriptedChanges(std::stop_source& stop, std::vector<Answer> script) : _stop(&stop), _script(std::move(script)) {}
 
+    /// Answers the next call of the script, or asks for the stop once the script is spent.
+    /// @param wait How long the caller is told to wait at most.
+    /// @return The answer.
     Answer poll(std::chrono::milliseconds wait)
     {
         waits.push_back(wait);
@@ -137,23 +151,32 @@ public:
     std::vector<std::chrono::milliseconds> waits;
 
 private:
+    /// The source of the request to stop.
     std::stop_source* _stop;
+    /// The answers, one for each call.
     std::vector<Answer> _script;
+    /// The answer the next call gets.
     std::size_t _next = 0;
 };
 
 static_assert(qvn::ChangeSource<ScriptedChanges>);
 
+/// The changes one call answers.
 using Events = std::vector<qvn::UsbEvent>;
 
 /// Writes what a watch told, as the lines of one log.
 struct Tale {
+    /// The lines, in the order they were told.
     std::vector<std::string> lines;
 
+    /// Tells a change.
+    /// @param change What happened.
+    /// @param device The device it happened to.
     void change(qvn::UsbChange change, const UsbDevice& device)
     {
         lines.push_back(std::string(qvn::name_of(change)) + " " + std::to_string(device.bus) + ":" + std::to_string(device.address));
     }
+    /// Tells the end of the list of the attached devices.
     void listed() { lines.emplace_back("listed"); }
 };
 

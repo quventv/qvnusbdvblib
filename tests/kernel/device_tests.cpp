@@ -3,21 +3,25 @@
 /// The whole chain on a simulated WinTV-soloHD: probe from descriptors, dvb-core's frontend thread and
 /// demux, and the socket bridge. One case per argument.
 
+#include "bridge/server.hpp"
 #include "em28178.hpp"
-
+#include "kernel_tuner.hpp"
 #include "support/bridge_client.hpp"
 #include "support/check.hpp"
 
-#include "bridge/server.hpp"
-#include "kernel_tuner.hpp"
-
 #include <qvnusbdvb/kernel.h>
 
+#include <unistd.h>
+
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <print>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -39,16 +43,23 @@ using qvn::testing::Streaming;
 
 namespace {
 
+/// Writes nothing below an error.
 const qvn::Log quiet(qvn::LogLevel::error);
+/// The DVB-T carrier the cases tune.
 const TuneRequest channel{qvn::bridge::TerrestrialTune{.delivery = qvn::bridge::Delivery::dvbt, .frequency_hz = 498'000'000, .bandwidth_hz = 8'000'000}};
 
 /// A simulated stick with its two chips.
 struct Stick {
+    /// The folder the firmware is read from.
     qvn::testing::FirmwareFolder firmware;
+    /// The demodulator chip.
     SimulatedDemodulator demodulator{qvn::testing::command_crc(qvn::testing::sound_image())};
+    /// The tuner chip.
     SimulatedTuner tuner_chip;
+    /// The bridge the chips sit behind.
     Em28178 bridge;
 
+    /// @param with_firmware Whether the kernel side is told of the firmware folder.
     explicit Stick(bool with_firmware = true)
     {
         firmware.write(qvn::testing::sound_image());
@@ -57,6 +68,9 @@ struct Stick {
         qvn_kernel_start(with_firmware ? firmware.path().c_str() : nullptr);
     }
 
+    /// Plugs the stick in.
+    /// @param description What the device describes itself as.
+    /// @return The transport to it.
     [[nodiscard]] std::unique_ptr<SimulatedTransport> plug(const qvn_usb_description& description = solohd_description())
     {
         return std::make_unique<SimulatedTransport>(quiet, bridge, description);
@@ -66,6 +80,8 @@ struct Stick {
 /// Checks that packets arrive whole and in order, whatever the sizes of the pieces.
 class Continuity {
 public:
+    /// Takes the bytes that arrived and checks the packets they complete.
+    /// @param bytes What arrived.
     void take(std::span<const std::uint8_t> bytes)
     {
         _rest.insert(_rest.end(), bytes.begin(), bytes.end());
@@ -81,19 +97,28 @@ public:
         _rest.erase(_rest.begin(), _rest.begin() + static_cast<std::ptrdiff_t>(offset));
     }
 
+    /// How many whole packets arrived.
     std::uint64_t packets = 0;
+    /// How many were out of order or did not start with the sync byte.
     std::uint64_t broken = 0;
 
 private:
+    /// The bytes of a packet that has not arrived whole.
     std::vector<std::uint8_t> _rest;
+    /// The number the next packet must carry.
     std::optional<std::uint32_t> _next;
 };
 
+/// @param reception What the tuner answered.
+/// @return The answer in words.
 std::string describe(const std::expected<Signal, TunerError>& reception)
 {
     return reception ? "signal " + std::to_string(static_cast<int>(*reception)) : "error " + std::to_string(static_cast<int>(reception.error()));
 }
 
+/// Waits for the tuner to lock.
+/// @param tuner The tuner.
+/// @return Whether it locked.
 bool locks(KernelTuner& tuner)
 {
     std::expected<Signal, TunerError> last = Signal::none;
@@ -108,6 +133,9 @@ bool locks(KernelTuner& tuner)
 }
 
 /// Reads until enough packets have arrived or ten seconds pass.
+/// @param tuner The tuner.
+/// @param packets How many packets to wait for.
+/// @return What arrived.
 Continuity stream(KernelTuner& tuner, std::uint64_t packets)
 {
     Continuity continuity;

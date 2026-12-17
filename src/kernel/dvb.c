@@ -31,16 +31,22 @@ constexpr int QVN_FILE_FLAGS = CUSE_FFLAG_READ | CUSE_FFLAG_WRITE | CUSE_FFLAG_N
 #define QVN_FIRST(kind) ((kind) * F_V4B_SUBDEV_MAX * F_V4B_SUBSUBDEV_MAX)
 
 struct qvn_tuner {
+	/* The frontend device file. */
 	struct cdev_handle *frontend;
+	/* The demux device file. */
 	struct cdev_handle *demux;
+	/* The device file the transport packets are read from. */
 	struct cdev_handle *dvr;
+	/* The name the frontend gives itself. */
 	char name[128];
 	/* One bit for each qvn_delivery the frontend lists. */
 	unsigned int receives;
+	/* What the frontend reported when the tuner was opened. */
 	struct qvn_capabilities capabilities;
 	/* The block counters of the previous measure, from which the quality is taken. */
 	uint64_t blocks_total;
 	uint64_t blocks_error;
+	/* Whether the counters above were read by the previous measure. */
 	bool blocks_known;
 };
 
@@ -56,6 +62,7 @@ static const struct {
 
 constexpr size_t QVN_SYSTEM_COUNT = sizeof(qvn_systems) / sizeof(qvn_systems[0]);
 
+/* Maps the answer of a call on a device file to the result the library gives. */
 static enum qvn_dvb_result
 qvn_result_of(int error)
 {
@@ -69,6 +76,7 @@ qvn_result_of(int error)
 	return (QVN_DVB_FAILED);
 }
 
+/* Makes an ioctl on a device file. */
 static int
 qvn_control(struct cdev_handle *file, unsigned int command, void *argument)
 {
@@ -184,6 +192,7 @@ struct qvn_properties {
 	bool overflowed;
 };
 
+/* Adds a property to a tuning; one that does not fit is counted as an overflow. */
 static void
 qvn_add(struct qvn_properties *list, uint32_t command, uint32_t data)
 {

@@ -17,6 +17,7 @@ namespace qvn {
 class SignalWaiter {
 public:
     virtual ~SignalWaiter() = default;
+
     /// Blocks until the process is told to end.
     /// @return The number of the signal that ended the wait.
     [[nodiscard]] virtual int wait() = 0;
@@ -62,8 +63,11 @@ public:
     [[nodiscard]] int run(const std::function<bool(const std::stop_token&)>& work, const std::function<void()>& started) const;
 
 private:
+    /// Where the stop is written.
     const Log& _log;
+    /// How the end of the process is waited for and caused.
     SignalWaiter& _waiter;
+    /// Watches the supervisor.
     Supervision _supervision;
 };
 
