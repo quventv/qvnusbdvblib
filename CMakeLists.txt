@@ -42,7 +42,7 @@ FetchContent_MakeAvailable(nlohmann_json)
 
 # The transport, the firmware folder and the socket bridge are portable.
 add_library(qvnhost STATIC
-    src/bridge/server.cpp src/firmware/directory.cpp src/kernel_messages.cpp src/usb/libusb_transport.cpp
+    src/bridge/server.cpp src/command_line.cpp src/supervised_run.cpp src/firmware/directory.cpp src/kernel_messages.cpp src/usb/libusb_transport.cpp
     src/usb/port.cpp
     src/usb/transport.cpp src/usb_bus.cpp src/usb_listing.cpp)
 target_include_directories(qvnhost PUBLIC include src)
@@ -63,10 +63,14 @@ add_executable(qvnusbdvb_bring_up_tests tests/bring_up_tests.cpp)
 target_link_libraries(qvnusbdvb_bring_up_tests PRIVATE qvnsimulation)
 add_executable(qvnusbdvb_listing_tests tests/listing_tests.cpp)
 target_link_libraries(qvnusbdvb_listing_tests PRIVATE qvnsimulation nlohmann_json::nlohmann_json)
+add_executable(qvnusbdvb_command_line_tests tests/command_line_tests.cpp)
+target_link_libraries(qvnusbdvb_command_line_tests PRIVATE qvnsimulation)
+add_executable(qvnusbdvb_supervised_run_tests tests/supervised_run_tests.cpp)
+target_link_libraries(qvnusbdvb_supervised_run_tests PRIVATE qvnsimulation)
 
 set(own_warnings -Wall -Wextra -Wpedantic -Werror)
 foreach(target qvnhost qvnsimulation qvnusbdvb_transport_tests qvnusbdvb_firmware_tests qvnusbdvb_server_tests
-        qvnusbdvb_bring_up_tests qvnusbdvb_listing_tests)
+        qvnusbdvb_bring_up_tests qvnusbdvb_listing_tests qvnusbdvb_command_line_tests qvnusbdvb_supervised_run_tests)
     target_compile_options(${target} PRIVATE ${own_warnings})
 endforeach()
 
@@ -102,6 +106,19 @@ if(BUILD_TESTING)
         a_device_that_arrives_again_replaces_the_one_remembered two_devices_on_one_bus_are_remembered_apart
         a_line_that_cannot_be_told_does_not_lose_the_device a_departure_that_cannot_be_told_is_told_again
         a_wait_is_split_into_seconds_and_microseconds)
+    qvn_cases(command_line qvnusbdvb_command_line_tests
+        a_command_line_without_a_command_is_refused an_unknown_command_is_refused_with_its_name every_command_is_chosen_by_its_name
+        options_are_taken_in_any_order a_log_level_is_one_of_the_five_and_nothing_else a_firmware_value_must_be_a_folder a_socket_is_not_empty
+        a_device_is_a_bus_and_an_address a_child_is_a_positive_whole_number an_option_with_nothing_after_it_is_refused
+        an_option_of_another_command_is_not_accepted an_unknown_option_takes_its_value_and_is_refused json_is_a_flag_for_the_commands_that_write_it
+        what_a_command_cannot_do_without_is_required a_value_that_looks_like_an_option_is_a_value an_option_given_again_takes_the_last_value
+        the_first_refusal_ends_the_reading the_lines_of_use_are_made_of_the_commands every_refusal_has_a_name_of_its_own
+        the_system_check_tells_a_folder_from_the_rest)
+    qvn_cases(supervised_run qvnusbdvb_supervised_run_tests
+        work_that_ends_well_by_itself_ends_the_process_with_ok work_that_fails_by_itself_ends_the_process_with_failed
+        a_signal_stops_the_work_and_the_status_is_what_it_answers a_failure_while_the_work_stops_is_the_status_of_the_process
+        the_start_is_announced_after_the_supervision_runs a_supervisor_that_ends_ends_the_process_and_the_work_is_stopped
+        the_process_signals_wake_on_the_end_the_run_causes)
     qvn_cases(firmware qvnusbdvb_firmware_tests
         reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
         the_loader_follows_the_log_level the_log_names_a_file_and_never_its_folder)
