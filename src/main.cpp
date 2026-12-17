@@ -369,7 +369,7 @@ int command_serve(const qvn::Log& log, const Options& options)
 {
     return with_attached_devices(log, [&](const qvn::UsbBus& bus, std::span<const qvn::UsbDevice>, const std::vector<qvn::UsbDevice>& claimed) {
         if (claimed.empty()) {
-            log.write(qvn::LogLevel::error, "no supported tuner is attached");
+            log.write(qvn::LogLevel::warn, "no supported tuner is attached");
             return status::no_device;
         }
         if (!options.device) {
@@ -377,7 +377,7 @@ int command_serve(const qvn::Log& log, const Options& options)
         }
         const auto chosen = qvn::select_device(claimed, *options.device);
         if (!chosen) {
-            log.write(qvn::LogLevel::error, "no supported tuner is attached at that bus and address");
+            log.write(qvn::LogLevel::warn, "no supported tuner is attached at that bus and address");
             return status::no_device;
         }
         return serve(log, options, bus, std::span<const qvn::UsbDevice>(&*chosen, 1));

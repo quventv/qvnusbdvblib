@@ -4,6 +4,9 @@ Versions follow Semantic Versioning. The bridge protocol has its own version.
 
 ## [Unreleased]
 
+### Fixed
+- `serve` logs a missing tuner at `warn`. An unplugged stick was reported as an error.
+
 ## [0.3.4] - 2026-12-17
 
 ### Fixed
