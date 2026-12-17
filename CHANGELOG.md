@@ -9,6 +9,8 @@ Versions follow Semantic Versioning. The bridge protocol has its own version.
 ### Fixed
 - `serve` logs a missing tuner at `warn`. An unplugged stick was reported as an error.
 - The errors that the kernel side of the library writes are logged at `warn` and its debug lines at `debug`. Both came out at `info`, which the default level hides.
+- A refused command line now says why at `warn`, without quoting a path.
+- `serve` reads how its work ended only after it has stopped, so a failed shutdown no longer exits with status 0.
 
 ## [0.3.4] - 2026-12-17
 
