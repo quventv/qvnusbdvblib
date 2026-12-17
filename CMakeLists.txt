@@ -42,7 +42,7 @@ FetchContent_MakeAvailable(nlohmann_json)
 
 # The transport, the firmware folder and the socket bridge are portable.
 add_library(qvnhost STATIC
-    src/bridge/server.cpp src/command_line.cpp src/supervised_run.cpp src/firmware/directory.cpp src/kernel_messages.cpp src/usb/libusb_transport.cpp
+    src/bridge/server.cpp src/command_line.cpp src/refusal_line.cpp src/supervised_run.cpp src/firmware/directory.cpp src/kernel_messages.cpp src/usb/libusb_transport.cpp
     src/usb/port.cpp
     src/usb/transport.cpp src/usb_bus.cpp src/usb_listing.cpp)
 target_include_directories(qvnhost PUBLIC include src)
@@ -67,10 +67,12 @@ add_executable(qvnusbdvb_command_line_tests tests/command_line_tests.cpp)
 target_link_libraries(qvnusbdvb_command_line_tests PRIVATE qvnsimulation)
 add_executable(qvnusbdvb_supervised_run_tests tests/supervised_run_tests.cpp)
 target_link_libraries(qvnusbdvb_supervised_run_tests PRIVATE qvnsimulation)
+add_executable(qvnusbdvb_refusal_line_tests tests/refusal_line_tests.cpp)
+target_link_libraries(qvnusbdvb_refusal_line_tests PRIVATE qvnsimulation)
 
 set(own_warnings -Wall -Wextra -Wpedantic -Werror)
 foreach(target qvnhost qvnsimulation qvnusbdvb_transport_tests qvnusbdvb_firmware_tests qvnusbdvb_server_tests
-        qvnusbdvb_bring_up_tests qvnusbdvb_listing_tests qvnusbdvb_command_line_tests qvnusbdvb_supervised_run_tests)
+        qvnusbdvb_bring_up_tests qvnusbdvb_listing_tests qvnusbdvb_command_line_tests qvnusbdvb_supervised_run_tests qvnusbdvb_refusal_line_tests)
     target_compile_options(${target} PRIVATE ${own_warnings})
 endforeach()
 
@@ -119,6 +121,9 @@ if(BUILD_TESTING)
         a_signal_stops_the_work_and_the_status_is_what_it_answers a_failure_while_the_work_stops_is_the_status_of_the_process
         the_start_is_announced_after_the_supervision_runs a_supervisor_that_ends_ends_the_process_and_the_work_is_stopped
         the_process_signals_wake_on_the_end_the_run_causes)
+    qvn_cases(refusal_line qvnusbdvb_refusal_line_tests
+        the_line_names_the_code_and_the_option a_refused_value_is_quoted_unless_it_is_a_path
+        the_word_after_an_option_that_is_not_accepted_is_never_quoted an_unknown_command_is_quoted)
     qvn_cases(firmware qvnusbdvb_firmware_tests
         reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
         the_loader_follows_the_log_level the_log_names_a_file_and_never_its_folder)
@@ -252,7 +257,8 @@ set_property(SOURCE src/kernel/firmware.c src/kernel/usb_core.c APPEND PROPERTY 
 target_link_libraries(qvnharness PRIVATE qvnkernelside)
 target_include_directories(qvnharness PRIVATE tests/kernel INTERFACE tests/kernel)
 
-add_executable(qvnusbdvb src/main.cpp src/kernel_tuner.cpp src/parent_watch.cpp)
+add_executable(qvnusbdvb src/main.cpp src/commands.cpp src/attached_devices.cpp src/probe_command.cpp src/devices_command.cpp src/serve_command.cpp
+    src/watch_command.cpp src/kernel_tuner.cpp src/parent_watch.cpp)
 target_compile_definitions(qvnusbdvb PRIVATE QVN_VERSION="${PROJECT_VERSION}")
 target_link_libraries(qvnusbdvb PRIVATE qvnkernel qvnhost)
 add_executable(qvnusbdvb_tests tests/probe_tests.cpp)
