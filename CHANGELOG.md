@@ -4,6 +4,8 @@ Versions follow Semantic Versioning. The bridge protocol has its own version.
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-17
+
 ### Fixed
 - `serve` logs a missing tuner at `warn`. An unplugged stick was reported as an error.
 - The errors that the kernel side of the library writes are logged at `warn` and its debug lines at `debug`. Both came out at `info`, which the default level hides.
