@@ -38,8 +38,8 @@ private:
     DevicesCommand _devices{_options};
     ServeCommand _serve{_options};
     WatchCommand _watch{_options};
-    std::array<const Command*, 4> _commands{&_probe, &_devices, &_serve, &_watch};
     std::array<const CommandForm*, 4> _forms{&_probe, &_devices, &_serve, &_watch};
+    std::array<const Command*, 4> _commands{&_probe, &_devices, &_serve, &_watch};
 };
 
 }  // namespace qvn

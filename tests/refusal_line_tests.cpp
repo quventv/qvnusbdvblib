@@ -42,6 +42,15 @@ void an_unknown_command_is_quoted()
     check(RefusalLine().text({RefusalKind::unknown_command, {}, "formt"}) == "the command line was refused: command.unknown: formt", "the command");
 }
 
+void every_refusal_is_worded_with_its_code()
+{
+    for (const RefusalKind kind : {RefusalKind::missing_command, RefusalKind::unknown_command, RefusalKind::unknown_option, RefusalKind::option_not_accepted,
+                                   RefusalKind::missing_value, RefusalKind::invalid_value, RefusalKind::missing_required}) {
+        const std::string line = RefusalLine().text({kind, "--x", "word"});
+        check(line.find(qvn::code_of(kind)) != std::string::npos, "the code of the refusal is in its line");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[])
@@ -51,5 +60,6 @@ int main(int argc, char* argv[])
         {"a_refused_value_is_quoted_unless_it_is_a_path", a_refused_value_is_quoted_unless_it_is_a_path},
         {"the_word_after_an_option_that_is_not_accepted_is_never_quoted", the_word_after_an_option_that_is_not_accepted_is_never_quoted},
         {"an_unknown_command_is_quoted", an_unknown_command_is_quoted},
+        {"every_refusal_is_worded_with_its_code", every_refusal_is_worded_with_its_code},
     });
 }

@@ -17,6 +17,7 @@
 
 using qvn::CommandForm;
 using qvn::CommandLine;
+using qvn::DeclaredForm;
 using qvn::CommandLineRefusal;
 using qvn::Invocation;
 using qvn::JsonUse;
@@ -52,30 +53,6 @@ private:
     std::vector<char*> _pointers;
 };
 
-/// A command that declares what it takes, as the four of the program do.
-class DeclaredCommand final : public CommandForm {
-public:
-    DeclaredCommand(std::string_view name, std::string_view usage, JsonUse json, bool supervised, std::vector<const qvn::Option*> options,
-                    std::vector<const qvn::Option*> required)
-        : _name(name), _usage(usage), _json(json), _supervised(supervised), _options(std::move(options)), _required(std::move(required))
-    {
-    }
-    [[nodiscard]] std::string_view name() const noexcept override { return _name; }
-    [[nodiscard]] std::string_view usage() const noexcept override { return _usage; }
-    [[nodiscard]] JsonUse json() const noexcept override { return _json; }
-    [[nodiscard]] bool supervised() const noexcept override { return _supervised; }
-    [[nodiscard]] std::span<const qvn::Option* const> options() const noexcept override { return _options; }
-    [[nodiscard]] std::span<const qvn::Option* const> required() const noexcept override { return _required; }
-
-private:
-    std::string_view _name;
-    std::string_view _usage;
-    JsonUse _json;
-    bool _supervised;
-    std::vector<const qvn::Option*> _options;
-    std::vector<const qvn::Option*> _required;
-};
-
 /// The four commands with the options the program gives them, over a folder check the case scripts.
 class Program final {
 public:
@@ -104,10 +81,10 @@ private:
     qvn::SocketOption _socket;
     qvn::DeviceOption _device;
     qvn::ChildOption _child;
-    DeclaredCommand _probe;
-    DeclaredCommand _devices;
-    DeclaredCommand _serve;
-    DeclaredCommand _watch;
+    DeclaredForm _probe;
+    DeclaredForm _devices;
+    DeclaredForm _serve;
+    DeclaredForm _watch;
     std::array<const CommandForm*, 4> _commands;
     CommandLine _line;
 };

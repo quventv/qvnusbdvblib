@@ -123,7 +123,7 @@ if(BUILD_TESTING)
         the_process_signals_wake_on_the_end_the_run_causes)
     qvn_cases(refusal_line qvnusbdvb_refusal_line_tests
         the_line_names_the_code_and_the_option a_refused_value_is_quoted_unless_it_is_a_path
-        the_word_after_an_option_that_is_not_accepted_is_never_quoted an_unknown_command_is_quoted)
+        the_word_after_an_option_that_is_not_accepted_is_never_quoted an_unknown_command_is_quoted every_refusal_is_worded_with_its_code)
     qvn_cases(firmware qvnusbdvb_firmware_tests
         reads_a_file refuses_names_that_leave_the_folder refuses_unusable_files absent_files_and_folders
         the_loader_follows_the_log_level the_log_names_a_file_and_never_its_folder)

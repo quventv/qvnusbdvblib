@@ -4,17 +4,18 @@
 #include "exit_status.hpp"
 
 #include <algorithm>
+#include <cstddef>
 
 namespace qvn {
 
 int Commands::run(const Log& log, const Invocation& invocation) const
 {
-    const auto named = std::ranges::find_if(_commands, [&](const Command* command) { return command == invocation.command; });
-    if (named == _commands.end()) {
+    const auto named = std::ranges::find(_forms, invocation.command);
+    if (named == _forms.end()) {
         log.write(LogLevel::error, "the invocation names no command of the program");
         return exit_status::failed;
     }
-    return (*named)->run(log, invocation);
+    return _commands[static_cast<std::size_t>(named - _forms.begin())]->run(log, invocation);
 }
 
 }  // namespace qvn

@@ -9,10 +9,10 @@
 namespace qvn {
 
 /// Writes one line for each device the hosted drivers list, then how many there are.
-class DevicesCommand final : public DeclaredCommand {
+class DevicesCommand final : public DeclaredForm, public Command {
 public:
     /// @param options The options of the program.
-    explicit DevicesCommand(const OptionSet& options) : DeclaredCommand("devices", "devices [--log <level>]", JsonUse::never, false, {&options.log}, {}) {}
+    explicit DevicesCommand(const OptionSet& options) : DeclaredForm("devices", "devices [--log <level>]", JsonUse::never, false, {&options.log}, {}) {}
 
     [[nodiscard]] int run(const Log& log, const Invocation& invocation) const override;
 };

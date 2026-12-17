@@ -9,11 +9,11 @@
 namespace qvn {
 
 /// Writes the attached devices a hosted driver claims, as lines or as one line of JSON.
-class ProbeCommand final : public DeclaredCommand {
+class ProbeCommand final : public DeclaredForm, public Command {
 public:
     /// @param options The options of the program.
     explicit ProbeCommand(const OptionSet& options)
-        : DeclaredCommand("probe", "probe [--json] [--firmware <existing folder>] [--log trace|debug|info|warn|error]", JsonUse::optional, false,
+        : DeclaredForm("probe", "probe [--json] [--firmware <existing folder>] [--log trace|debug|info|warn|error]", JsonUse::optional, false,
                           {&options.firmware, &options.log}, {})
     {
     }

@@ -12,11 +12,11 @@
 namespace qvn {
 
 /// Binds the first claimed device, or the one named, following one that loads its firmware and appears again, and serves it.
-class ServeCommand final : public DeclaredCommand {
+class ServeCommand final : public DeclaredForm, public Command {
 public:
     /// @param options The options of the program.
     explicit ServeCommand(const OptionSet& options)
-        : DeclaredCommand("serve",
+        : DeclaredForm("serve",
                           "serve --socket <path> [--device <bus>:<address>] [--firmware <existing folder>] [--child <parent pid>] [--log <level>]",
                           JsonUse::never, true, {&options.socket, &options.device, &options.firmware, &options.child, &options.log}, {&options.socket})
     {

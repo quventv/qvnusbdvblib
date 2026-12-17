@@ -12,11 +12,11 @@
 namespace qvn {
 
 /// Writes one line of JSON for each claimed device attached, then for each that arrives or leaves, until the process is told to end.
-class WatchCommand final : public DeclaredCommand {
+class WatchCommand final : public DeclaredForm, public Command {
 public:
     /// @param options The options of the program.
     explicit WatchCommand(const OptionSet& options)
-        : DeclaredCommand("watch", "watch --json [--child <parent pid>] [--log <level>]", JsonUse::required, true, {&options.child, &options.log}, {})
+        : DeclaredForm("watch", "watch --json [--child <parent pid>] [--log <level>]", JsonUse::required, true, {&options.child, &options.log}, {})
     {
     }
 

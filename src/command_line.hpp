@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace qvn {
@@ -163,6 +164,39 @@ public:
     [[nodiscard]] virtual std::span<const Option* const> options() const noexcept = 0;
     /// @return The options among them that must be given.
     [[nodiscard]] virtual std::span<const Option* const> required() const noexcept = 0;
+};
+
+/// A command form that holds its declarations as given.
+class DeclaredForm : public CommandForm {
+public:
+    /// @param name The name the command is given by.
+    /// @param usage The line that describes the command, after the program name.
+    /// @param json Whether the command takes `--json`.
+    /// @param supervised Whether the command runs until told to end.
+    /// @param options The options it takes; each outlives the form.
+    /// @param required The options among them that must be given.
+    DeclaredForm(std::string_view name, std::string_view usage, JsonUse json, bool supervised, std::vector<const Option*> options,
+                 std::vector<const Option*> required)
+        : _name(name), _usage(usage), _json(json), _supervised(supervised), _options(std::move(options)), _required(std::move(required))
+    {
+    }
+    DeclaredForm(const DeclaredForm&) = delete;
+    DeclaredForm& operator=(const DeclaredForm&) = delete;
+
+    [[nodiscard]] std::string_view name() const noexcept override { return _name; }
+    [[nodiscard]] std::string_view usage() const noexcept override { return _usage; }
+    [[nodiscard]] JsonUse json() const noexcept override { return _json; }
+    [[nodiscard]] bool supervised() const noexcept override { return _supervised; }
+    [[nodiscard]] std::span<const Option* const> options() const noexcept override { return _options; }
+    [[nodiscard]] std::span<const Option* const> required() const noexcept override { return _required; }
+
+private:
+    std::string_view _name;
+    std::string_view _usage;
+    JsonUse _json;
+    bool _supervised;
+    std::vector<const Option*> _options;
+    std::vector<const Option*> _required;
 };
 
 /// Reads the command line of the program against the commands it knows.
