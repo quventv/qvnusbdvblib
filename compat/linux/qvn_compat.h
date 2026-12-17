@@ -142,6 +142,19 @@ static inline void put_unaligned_be24(unsigned int value, void *p)
 #undef dev_debug
 #undef dev_dbg_ratelimited
 #undef dev_printk
+/* webcamd defines the levels empty; the log reads these words. */
+#undef KERN_EMERG
+#undef KERN_ALERT
+#undef KERN_CRIT
+#undef KERN_ERR
+#undef KERN_WARNING
+#undef KERN_DEBUG
+#define KERN_EMERG "ERR: "
+#define KERN_ALERT "ERR: "
+#define KERN_CRIT "ERR: "
+#define KERN_ERR "ERR: "
+#define KERN_WARNING "WARN: "
+#define KERN_DEBUG "DBG: "
 int qvn_printk(const char *format, ...);
 #define printk(...) qvn_printk(__VA_ARGS__)
 #define printk_once(...) printk(__VA_ARGS__)

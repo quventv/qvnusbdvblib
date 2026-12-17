@@ -26,7 +26,7 @@ One server, one tuner, one control and one stream connection at a time. Control 
 | `stream.no_control` | Open the control connection first |
 | `message.too_large` | Line over 4096 bytes (no `protocol` member) |
 
-A connection silent for 5 seconds is closed, and at most four wait for their opening.
+A connection that has not opened within 5 seconds is closed, and at most four wait for their opening.
 
 ## Requests
 

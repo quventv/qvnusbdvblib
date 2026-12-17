@@ -1,6 +1,6 @@
 # Counts breaches of one rule per file.
 # Arguments: CENSUS_RULE, PROJECT_ROOT, KNOWN (rows), CENSUS_UPDATE to print rows.
-# CENSUS_RULE is comments, defaults, bare_macros, long_functions or trailing_returns.
+# CENSUS_RULE is one of the rules in this folder's CMakeLists.txt.
 cmake_minimum_required(VERSION 3.31)
 
 set(longest_function 45)

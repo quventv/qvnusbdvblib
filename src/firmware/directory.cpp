@@ -108,6 +108,7 @@ qvn_firmware_result qvn_firmware_read(const char* name, std::uint8_t** data, std
     }
     auto* copy = static_cast<std::uint8_t*>(std::malloc(content->size()));
     if (copy == nullptr) {
+        firmware_log.write(qvn::LogLevel::error, "no memory to hand over firmware {}", name);
         return QVN_FIRMWARE_UNUSABLE;
     }
     std::ranges::copy(*content, copy);

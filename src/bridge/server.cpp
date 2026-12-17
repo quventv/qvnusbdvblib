@@ -591,7 +591,7 @@ void Server::notice_removal()
 void Server::flush_connections()
 {
     if (_control && (!_control->flush() || _control->closing())) {
-        drop_control("the client left");
+        drop_control(_control->overlong() ? "a message was too long" : "the client left");
     }
     if (_control && _control->backlog() > control_backlog) {
         _log.write(LogLevel::warn, "the control client left {} bytes unread and is dropped", _control->backlog());

@@ -171,7 +171,6 @@ private:
     qvn::testing::TemporaryFolder _folder{"/tmp/qvnb"};
 };
 
-/// A server running on its own thread over a scripted tuner.
 /// The steady clock with the jumps a case makes, so that no limit is waited out.
 class JumpingClock final {
 public:
@@ -186,6 +185,7 @@ private:
     std::atomic<std::chrono::milliseconds::rep> _jumped = 0;
 };
 
+/// A server running on its own thread over a scripted tuner.
 struct Running {
     Folder folder;
     ScriptedTuner tuner;
@@ -353,12 +353,16 @@ void refused_tunes()
 
 void oversized_message()
 {
-    Running running;
+    const qvn::Log informing(qvn::LogLevel::info);
+    Running running(5s, 4U * 1024U * 1024U, 2s, informing);
     const auto control = running.open("control");
-    control->send_text(std::string(qvn::bridge::largest_message + 10, 'a'));
-    const auto reply = control->receive();
-    check(reply && reply->value("error", std::string()) == "message.too_large", "the message to be refused as too large");
-    check(control->closed_by_server(), "the connection to be closed");
+    const std::string said = qvn::testing::captured_error([&] {
+        control->send_text(std::string(qvn::bridge::largest_message + 10, 'a'));
+        const auto reply = control->receive();
+        check(reply && reply->value("error", std::string()) == "message.too_large", "the message to be refused as too large");
+        check(control->closed_by_server(), "the connection to be closed");
+    });
+    check(said.find("a message was too long") != std::string::npos, "the closure to name the long message");
     const auto again = running.open("control");
     // A megabyte without a newline must not be kept.
     again->send_text(std::string(1U << 20, 'b'));

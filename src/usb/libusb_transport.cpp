@@ -138,10 +138,16 @@ LibusbTransport::LibusbTransport(const Log& log, libusb_context* context, libusb
     _context(context),
     _device(device),
     _claimed(std::move(claimed)),
-    _events([context](const std::stop_token& stop) {
+    _events([this, context](const std::stop_token& stop) {
+        int told = LIBUSB_SUCCESS;
         while (!stop.stop_requested()) {
             timeval wait = WaitLimit(events_wait).as_timeval();
-            libusb_handle_events_timeout_completed(context, &wait, nullptr);
+            const int handled = libusb_handle_events_timeout_completed(context, &wait, nullptr);
+            // A failure that repeats is told once.
+            if (handled != LIBUSB_SUCCESS && handled != LIBUSB_ERROR_INTERRUPTED && handled != told) {
+                this->log().write(LogLevel::warn, "libusb events: {}", libusb_strerror(handled));
+                told = handled;
+            }
         }
     })
 {
@@ -217,6 +223,7 @@ qvn_usb_status LibusbTransport::start(Transfer& transfer)
     }
     auto pending = std::make_unique<Pending>(Pending{this, &transfer, libusb_alloc_transfer(static_cast<int>(packets.size())), {}});
     if (pending->native == nullptr) {
+        log().write(LogLevel::error, "libusb_alloc_transfer: no memory");
         return QVN_USB_FAILED;
     }
     fill(*pending, request, packets, static_cast<unsigned int>(transfer.timeout().count()));

@@ -39,8 +39,11 @@ struct Inbox {
 int collect(libusb_context*, libusb_device* device, libusb_hotplug_event event, void* user)
 {
     libusb_device_descriptor descriptor{};
-    if (libusb_get_device_descriptor(device, &descriptor) == LIBUSB_SUCCESS) {
-        auto& inbox = *static_cast<Inbox*>(user);
+    auto& inbox = *static_cast<Inbox*>(user);
+    if (const int status = libusb_get_device_descriptor(device, &descriptor); status != LIBUSB_SUCCESS && inbox.log != nullptr) {
+        inbox.log->write(LogLevel::warn, "a changed device has no readable descriptor: {}", libusb_strerror(status));
+    }
+    else if (status == LIBUSB_SUCCESS) {
         auto described = describe(device, descriptor, inbox.log);
         const std::scoped_lock lock(inbox.lock);
         inbox.events.push_back({event == LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED ? UsbChange::arrived : UsbChange::left, std::move(described)});
@@ -146,6 +149,7 @@ std::optional<std::string> UsbBus::serial_of(const UsbDevice& wanted) const
     libusb_device** list = nullptr;
     const ssize_t count = libusb_get_device_list(_context.get(), &list);
     if (count < 0) {
+        _log->write(LogLevel::warn, "the devices cannot be listed: {}", libusb_strerror(static_cast<int>(count)));
         return std::nullopt;
     }
     std::optional<std::string> serial;

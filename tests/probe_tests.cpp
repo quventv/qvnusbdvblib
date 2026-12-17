@@ -4,6 +4,7 @@
 
 #include <qvnusbdvb/device.h>
 #include <qvnusbdvb/kernel.h>
+#include <qvnusbdvb/usb.h>
 
 #include "kernel_messages.hpp"
 
@@ -172,6 +173,18 @@ void a_refusal_is_explained()
     check(qvn::testing::captured_error(attach).empty(), "nothing below the level asked for");
 }
 
+/// A refusal by the project's own kernel side warns.
+void our_refusals_warn()
+{
+    qvn_usb_description stranger{};
+    stranger.vendor = 0x05ac;
+    stranger.product = 0x8268;
+    const std::string said = qvn::testing::captured_error(
+        [&] { check(qvn_device_bind(nullptr, &stranger, 0) == nullptr, "no binding for a stranger"); });
+    check(said.find("warn: driver: ERR: qvnusbdvb: no hosted driver claims") != std::string::npos,
+          std::format("our own refusal at warn, got '{}'", said));
+}
+
 /// The demodulator attaches and the absent tuner behind it is refused.
 void demodulator_alone()
 {
@@ -213,6 +226,7 @@ int main(int argc, char* argv[])
         {"unknown_demodulator", unknown_demodulator},
         {"demodulator_alone", demodulator_alone},
         {"a_refusal_is_explained", a_refusal_is_explained},
+        {"our_refusals_warn", our_refusals_warn},
         {"both_chips", both_chips},
     });
 }
